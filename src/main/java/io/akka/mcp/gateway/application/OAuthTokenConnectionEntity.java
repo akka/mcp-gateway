@@ -23,6 +23,9 @@ public class OAuthTokenConnectionEntity extends KeyValueEntity<OAuthTokenConnect
 
     public enum Outcome { CURRENT, NOT_CONNECTED, ENDED_WITHOUT_REFRESH_TOKEN, GRANT_GONE, CLIENT_UNKNOWN, RENEWAL_KEEPS_FAILING, TRY_LATER }
 
+    /** What a call asks for: tokens for this resource, and the variable that holds the client's secret when the operator registered the client. */
+    public record AccessRequest(String resource, Optional<String> clientSecretEnv) {}
+
     public record Bearer(Outcome outcome, Optional<String> accessToken) {
         static Bearer of(Outcome outcome) {
             return new Bearer(outcome, Optional.empty());
@@ -44,8 +47,8 @@ public class OAuthTokenConnectionEntity extends KeyValueEntity<OAuthTokenConnect
     }
 
     /** The access token to forward for this resource, renewed first if it is due; a token that is still good is handed over when renewing fails. */
-    public Effect<Bearer> getAccessToken(String resource) {
-        var held = currentState().tokens().filter(tokens -> tokens.isFor(resource));
+    public Effect<Bearer> getAccessToken(AccessRequest request) {
+        var held = currentState().tokens().filter(tokens -> tokens.isFor(request.resource()));
         if (held.isEmpty()) return effects().reply(Bearer.of(Outcome.NOT_CONNECTED));
         var tokens = held.get();
         var now = Instant.now();
@@ -54,7 +57,7 @@ public class OAuthTokenConnectionEntity extends KeyValueEntity<OAuthTokenConnect
         if (tokens.hasLapsedFor(now, GIVE_UP_AFTER_LAPSED_FOR)) return forget(Outcome.RENEWAL_KEEPS_FAILING);
         if (tokens.isWaitingToRetry(now)) return effects().reply(whileRenewalFails(tokens, now));
         var refreshToken = tokens.refreshToken().orElseThrow();
-        return switch (OAuthGrant.refresh(tokens.tokenEndpoint(), tokens.clientId(), refreshToken, tokens.resource(), tokens.clientAuth())) {
+        return switch (OAuthGrant.refresh(tokens.tokenEndpoint(), tokens.clientId(), refreshToken, tokens.resource(), request.clientSecretEnv())) {
             case OAuthGrant.Refreshed refreshed -> {
                 var issued = refreshed.issued();
                 var renewed = tokens.renewedWith(issued.accessToken(), issued.refreshToken(), issued.issuedAt(), issued.expiresAt());

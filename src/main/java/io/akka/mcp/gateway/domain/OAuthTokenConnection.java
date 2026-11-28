@@ -23,37 +23,23 @@ public record OAuthTokenConnection(Optional<Tokens> tokens, List<Pending> pendin
      * its lifetime ahead if that is less. After a failed renewal the next one waits until {@code retryNotBefore}.
      */
     public record Tokens(String accessToken, Optional<String> refreshToken, Instant issuedAt, Instant expiresAt, String clientId,
-                         String tokenEndpoint, String resource, Optional<Instant> retryNotBefore, ClientAuth clientAuth) {
-
-        public Tokens {
-            clientAuth = ClientAuth.orNone(clientAuth);
-        }
-
-        public Tokens(String accessToken, Optional<String> refreshToken, Instant issuedAt, Instant expiresAt, String clientId,
-                      String tokenEndpoint, String resource, Optional<Instant> retryNotBefore) {
-            this(accessToken, refreshToken, issuedAt, expiresAt, clientId, tokenEndpoint, resource, retryNotBefore, ClientAuth.NONE);
-        }
+                         String tokenEndpoint, String resource, Optional<Instant> retryNotBefore) {
 
         public static Tokens issued(String accessToken, Optional<String> refreshToken, Instant issuedAt, Instant expiresAt, String clientId,
                                     String tokenEndpoint, String resource) {
-            return issued(accessToken, refreshToken, issuedAt, expiresAt, clientId, tokenEndpoint, resource, ClientAuth.NONE);
-        }
-
-        public static Tokens issued(String accessToken, Optional<String> refreshToken, Instant issuedAt, Instant expiresAt, String clientId,
-                                    String tokenEndpoint, String resource, ClientAuth clientAuth) {
-            return new Tokens(accessToken, refreshToken, issuedAt, expiresAt, clientId, tokenEndpoint, resource, Optional.empty(), clientAuth);
+            return new Tokens(accessToken, refreshToken, issuedAt, expiresAt, clientId, tokenEndpoint, resource, Optional.empty());
         }
 
         public Tokens renewedWith(String newAccessToken, Optional<String> newRefreshToken, Instant newIssuedAt, Instant newExpiresAt) {
-            return issued(newAccessToken, newRefreshToken, newIssuedAt, newExpiresAt, clientId, tokenEndpoint, resource, clientAuth);
+            return issued(newAccessToken, newRefreshToken, newIssuedAt, newExpiresAt, clientId, tokenEndpoint, resource);
         }
 
         public Tokens markedExpiredAt(Instant now) {
-            return new Tokens(accessToken, refreshToken, issuedAt, now, clientId, tokenEndpoint, resource, retryNotBefore, clientAuth);
+            return new Tokens(accessToken, refreshToken, issuedAt, now, clientId, tokenEndpoint, resource, retryNotBefore);
         }
 
         public Tokens retryingNotBefore(Instant when) {
-            return new Tokens(accessToken, refreshToken, issuedAt, expiresAt, clientId, tokenEndpoint, resource, Optional.of(when), clientAuth);
+            return new Tokens(accessToken, refreshToken, issuedAt, expiresAt, clientId, tokenEndpoint, resource, Optional.of(when));
         }
 
         /** Due for renewal: close enough to expiring that the next call should renew it. */
@@ -108,24 +94,10 @@ public record OAuthTokenConnection(Optional<Tokens> tokens, List<Pending> pendin
     }
 
     /** A sign-in that was started and not yet completed; the state ties the browser's return to this user and connector. */
-    public record Pending(String state, String codeVerifier, String clientId, String tokenEndpoint, String resource, Instant expiresAt,
-                          ClientAuth clientAuth) {
-
-        public Pending {
-            clientAuth = ClientAuth.orNone(clientAuth);
-        }
-
-        public Pending(String state, String codeVerifier, String clientId, String tokenEndpoint, String resource, Instant expiresAt) {
-            this(state, codeVerifier, clientId, tokenEndpoint, resource, expiresAt, ClientAuth.NONE);
-        }
+    public record Pending(String state, String codeVerifier, String clientId, String tokenEndpoint, String resource, Instant expiresAt) {
 
         public static Pending startedAt(Instant now, String state, String codeVerifier, String clientId, String tokenEndpoint, String resource) {
-            return startedAt(now, state, codeVerifier, clientId, tokenEndpoint, resource, ClientAuth.NONE);
-        }
-
-        public static Pending startedAt(Instant now, String state, String codeVerifier, String clientId, String tokenEndpoint, String resource,
-                                        ClientAuth clientAuth) {
-            return new Pending(state, codeVerifier, clientId, tokenEndpoint, resource, now.plus(PENDING_LIFETIME), clientAuth);
+            return new Pending(state, codeVerifier, clientId, tokenEndpoint, resource, now.plus(PENDING_LIFETIME));
         }
 
         public boolean isValidAt(Instant now) {

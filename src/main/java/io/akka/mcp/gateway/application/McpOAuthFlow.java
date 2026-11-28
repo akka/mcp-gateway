@@ -11,7 +11,6 @@ import akka.util.ByteString;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import io.akka.mcp.gateway.domain.ClientAuth;
 import io.akka.mcp.gateway.domain.OAuthClientRegistration;
 
 import java.net.URI;
@@ -96,6 +95,11 @@ public class McpOAuthFlow {
         return preRegisteredClient;
     }
 
+    /** The variable holding that client's secret, which authenticates every code exchange and renewal. */
+    public Optional<String> clientSecretEnv() {
+        return preRegisteredClient.map(TokenMcpConfig.OAuthClient::secretEnv);
+    }
+
     /** The address of the MCP server's endpoint, which tokens are issued for and sent to, and nowhere else. */
     public String resource() {
         return mcpEndpointUrl;
@@ -110,12 +114,12 @@ public class McpOAuthFlow {
                 mcpEndpointUrl, Instant.now());
     }
 
-    /** Finds the server's sign-in for the client the operator registered; nothing is registered, and the client authenticates with its secret. */
+    /** Finds the server's sign-in for the client the operator registered; nothing is registered. */
     public OAuthClientRegistration forPreRegisteredClient(String redirectUri) throws FlowException {
         var client = preRegisteredClient.orElseThrow(() -> new IllegalStateException("No client is registered for this connector"));
         var found = discover();
         return new OAuthClientRegistration(client.clientId(), found.authorizationEndpoint(), found.tokenEndpoint(), found.scope(), redirectUri,
-                mcpEndpointUrl, Instant.now(), authenticationFor(found.serverMetadata(), client));
+                mcpEndpointUrl, Instant.now());
     }
 
     private Discovered discover() throws FlowException {
@@ -127,15 +131,6 @@ public class McpOAuthFlow {
         var tokenEndpoint = allowed(serverMetadata.path("token_endpoint").asText(""));
         var scope = scopeOf(resourceMetadata.path("scopes_supported"), serverMetadata.path("scopes_supported"));
         return new Discovered(authorizationEndpoint, tokenEndpoint, scope, serverMetadata);
-    }
-
-    /** HTTP Basic when the server lists it, which RFC 8414 says it does when it lists nothing, otherwise the secret in the form. */
-    private static ClientAuth authenticationFor(JsonNode serverMetadata, TokenMcpConfig.OAuthClient client) throws FlowException {
-        var listed = serverMetadata.path("token_endpoint_auth_methods_supported");
-        var methods = listed.isArray() ? StreamSupport.stream(listed.spliterator(), false).map(JsonNode::asText).toList() : List.of("client_secret_basic");
-        if (methods.contains("client_secret_basic")) return ClientAuth.basic(client.secretEnv());
-        if (methods.contains("client_secret_post")) return ClientAuth.post(client.secretEnv());
-        throw new FlowException("The authorization server accepts neither client_secret_basic nor client_secret_post");
     }
 
     public String authorizeUrl(OAuthClientRegistration registration, String state, String codeVerifier) {
@@ -159,17 +154,12 @@ public class McpOAuthFlow {
 
     public OAuthGrant.Issued exchangeCode(String tokenEndpoint, String clientId, String redirectUri, String code, String codeVerifier)
             throws FlowException {
-        return exchangeCode(tokenEndpoint, clientId, redirectUri, code, codeVerifier, ClientAuth.NONE);
-    }
-
-    public OAuthGrant.Issued exchangeCode(String tokenEndpoint, String clientId, String redirectUri, String code, String codeVerifier,
-                                          ClientAuth clientAuth) throws FlowException {
-        var signed = ClientCredentials.sign(clientAuth, clientId, "grant_type=authorization_code"
+        var signed = ClientCredentials.sign(clientSecretEnv(), clientId, "grant_type=authorization_code"
                 + "&code=" + OAuthGrant.encode(code)
                 + "&redirect_uri=" + OAuthGrant.encode(redirectUri)
                 + "&code_verifier=" + OAuthGrant.encode(codeVerifier)
                 + "&resource=" + OAuthGrant.encode(mcpEndpointUrl))
-                .orElseThrow(() -> new FlowException("The client secret is not set"));
+                .orElseThrow(() -> new FlowException("The client secret variable holds no value"));
         var answer = post(allowed(tokenEndpoint), FORM, signed.form(), signed.authorization());
         if (answer.status() != 200) {
             throw new FlowException("The token request was refused with HTTP " + answer.status(), clientIsUnknown(answer));

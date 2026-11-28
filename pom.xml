@@ -71,7 +71,7 @@
                 <configuration>
                     <excludedEnvironmentVariables>${test.excludedEnvironmentVariables}</excludedEnvironmentVariables>
                     <environmentVariables>
-                        <GATEWAY_TEST_OAUTH_CLIENT_SECRET>oauth-client-secret-0123456789</GATEWAY_TEST_OAUTH_CLIENT_SECRET>
+                        <GATEWAY_TEST_OAUTH_CLIENT_SECRET>s3cr3t~+/=%value</GATEWAY_TEST_OAUTH_CLIENT_SECRET>
                     </environmentVariables>
                 </configuration>
             </plugin>
@@ -80,7 +80,7 @@
                 <configuration>
                     <excludedEnvironmentVariables>${test.excludedEnvironmentVariables}</excludedEnvironmentVariables>
                     <environmentVariables>
-                        <GATEWAY_TEST_OAUTH_CLIENT_SECRET>oauth-client-secret-0123456789</GATEWAY_TEST_OAUTH_CLIENT_SECRET>
+                        <GATEWAY_TEST_OAUTH_CLIENT_SECRET>s3cr3t~+/=%value</GATEWAY_TEST_OAUTH_CLIENT_SECRET>
                     </environmentVariables>
                 </configuration>
             </plugin>

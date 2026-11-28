@@ -64,9 +64,7 @@ public record TokenMcpConfig(String id, String name, String toolPrefix, String m
     private static final Set<String> KNOWN_KEYS = Set.of(
             "id", "name", "tool-prefix", "mcp-url", "okta-app-id", "record-tool-content", "connect-hint", "auth",
             "oauth-client-id", "oauth-client-secret-env");
-    private static final Pattern CLIENT_ID = Pattern.compile("[\\x21-\\x7E]{1,256}");
-    private static final Pattern ENV_NAME = Pattern.compile("[A-Z][A-Z0-9_]{0,63}");
-    private static final Pattern CLIENT_SECRET = Pattern.compile("[\\x21-\\x7E]{1,1024}");
+    private static final Pattern VARIABLE_NAME = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
     private static final Map<String, List<TokenMcpConfig>> PARSED = new ConcurrentHashMap<>();
 
     /** The connectors the operator set up. Each distinct setting is parsed, and its problems logged, once. */
@@ -199,20 +197,17 @@ public record TokenMcpConfig(String id, String name, String toolPrefix, String m
         };
     }
 
-    /** The secret is read from the variable the entry names when it is needed, so this only checks that the variable holds one. */
+    /** The secret is read from the variable when it is needed, so this only checks that the variable holds one. A refusal names the setting, never its text. */
     private static ParsedClient parseOAuthClient(JsonNode node, AuthMode auth, Function<String, String> environment) {
         if (!node.has("oauth-client-id") && !node.has("oauth-client-secret-env")) return new ClientOrNone(Optional.empty());
         if (auth != AuthMode.OAUTH) return new Invalid("oauth-client-id and oauth-client-secret-env need \"auth\": \"oauth\"");
-        var clientId = text(node, "oauth-client-id").filter(CLIENT_ID.asMatchPredicate());
-        var variable = text(node, "oauth-client-secret-env").filter(ENV_NAME.asMatchPredicate());
+        var clientId = text(node, "oauth-client-id").map(String::strip).filter(id -> !id.isEmpty());
+        var variable = text(node, "oauth-client-secret-env").filter(VARIABLE_NAME.asMatchPredicate());
         if (clientId.isEmpty() || variable.isEmpty()) {
-            return new Invalid("oauth-client-id (1 to 256 printable characters with no spaces) and oauth-client-secret-env (the name of an environment"
-                    + " variable in capital letters, digits and underscores) must be set together");
+            return new Invalid("oauth-client-id must be a client id and oauth-client-secret-env the name of an environment variable, and both must be set");
         }
-        var secret = Optional.ofNullable(environment.apply(variable.get())).map(String::strip).filter(found -> !found.isEmpty());
-        if (secret.isEmpty()) return new Invalid("oauth-client-secret-env " + variable.get() + " is not set or is empty");
-        if (!CLIENT_SECRET.matcher(secret.get()).matches()) {
-            return new Invalid("the value of " + variable.get() + " must be 1 to 1024 printable characters with no spaces");
+        if (Optional.ofNullable(environment.apply(variable.get())).map(String::strip).filter(value -> !value.isEmpty()).isEmpty()) {
+            return new Invalid("the variable named by oauth-client-secret-env is not set or is empty");
         }
         return new ClientOrNone(Optional.of(new OAuthClient(clientId.get(), variable.get())));
     }

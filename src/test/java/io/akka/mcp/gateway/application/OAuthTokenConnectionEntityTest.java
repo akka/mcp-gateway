@@ -40,8 +40,12 @@ public class OAuthTokenConnectionEntityTest {
         return kit.method(OAuthTokenConnectionEntity::getStatus).invoke(RESOURCE).getReply().connected();
     }
 
+    private static OAuthTokenConnectionEntity.AccessRequest accessRequest(String resource) {
+        return new OAuthTokenConnectionEntity.AccessRequest(resource, Optional.empty());
+    }
+
     private static OAuthTokenConnectionEntity.Bearer bearer(KeyValueEntityTestKit<OAuthTokenConnection, OAuthTokenConnectionEntity> kit) {
-        return kit.method(OAuthTokenConnectionEntity::getAccessToken).invoke(RESOURCE).getReply();
+        return kit.method(OAuthTokenConnectionEntity::getAccessToken).invoke(accessRequest(RESOURCE)).getReply();
     }
 
     @Test
@@ -67,7 +71,7 @@ public class OAuthTokenConnectionEntityTest {
     public void tokensIssuedForAnotherResource_areNotHandedOver_andNotConnected() {
         var kit = connectedWith(tokens("access-1", Optional.of("refresh-1"), LATER));
 
-        assertThat(kit.method(OAuthTokenConnectionEntity::getAccessToken).invoke("https://elsewhere.example.com/mcp").getReply().outcome())
+        assertThat(kit.method(OAuthTokenConnectionEntity::getAccessToken).invoke(accessRequest("https://elsewhere.example.com/mcp")).getReply().outcome())
                 .isEqualTo(Outcome.NOT_CONNECTED);
         assertThat(kit.method(OAuthTokenConnectionEntity::getStatus).invoke("https://elsewhere.example.com/mcp").getReply().connected()).isFalse();
     }

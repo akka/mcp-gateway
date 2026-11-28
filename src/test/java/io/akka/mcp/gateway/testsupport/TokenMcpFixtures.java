@@ -7,10 +7,10 @@ public final class TokenMcpFixtures {
     public static final String NAME = "Test Token Service";
     public static final String TOOL_PREFIX = "TestToken_";
 
-    public static final String OAUTH_CLIENT_ID = "operator:registered-client";
+    public static final String OAUTH_CLIENT_ID = "operator registered:client";
     public static final String OAUTH_CLIENT_SECRET_ENV = "GATEWAY_TEST_OAUTH_CLIENT_SECRET";
     /** What the Maven test configuration sets {@link #OAUTH_CLIENT_SECRET_ENV} to. */
-    public static final String OAUTH_CLIENT_SECRET = "oauth-client-secret-0123456789";
+    public static final String OAUTH_CLIENT_SECRET = "s3cr3t~+/=%value";
 
     private TokenMcpFixtures() {}
 

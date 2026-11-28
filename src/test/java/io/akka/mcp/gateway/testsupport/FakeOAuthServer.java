@@ -43,7 +43,6 @@ public final class FakeOAuthServer {
     private volatile boolean refusingRefresh;
     private volatile boolean refusingRegistration;
     private volatile boolean withoutRegistrationEndpoint;
-    private volatile List<String> tokenEndpointAuthMethods = List.of();
     private volatile boolean tokenEndpointDown;
     private volatile boolean omittingRefreshTokens;
     private volatile boolean withoutPkce;
@@ -123,12 +122,6 @@ public final class FakeOAuthServer {
 
     public FakeOAuthServer withoutARegistrationEndpoint() {
         this.withoutRegistrationEndpoint = true;
-        return this;
-    }
-
-    /** Lists these in {@code token_endpoint_auth_methods_supported}; without a call the metadata lists none. */
-    public FakeOAuthServer listingTokenEndpointAuthMethods(String... methods) {
-        this.tokenEndpointAuthMethods = List.of(methods);
         return this;
     }
 
@@ -217,7 +210,6 @@ public final class FakeOAuthServer {
         refusingRefresh = false;
         refusingRegistration = false;
         withoutRegistrationEndpoint = false;
-        tokenEndpointAuthMethods = List.of();
         tokenEndpointDown = false;
         omittingRefreshTokens = false;
         withoutPkce = false;
@@ -299,11 +291,9 @@ public final class FakeOAuthServer {
         var issuer = withWrongIssuer ? "https://elsewhere.example.com" : mcp.url();
         var pkce = withoutPkce ? "" : ",\"code_challenge_methods_supported\":[\"S256\"]";
         var registration = withoutRegistrationEndpoint ? "" : ",\"registration_endpoint\":\"" + mcp.url() + "/oauth2/register\"";
-        var authMethods = tokenEndpointAuthMethods.isEmpty() ? ""
-                : ",\"token_endpoint_auth_methods_supported\":[" + String.join(",", tokenEndpointAuthMethods.stream().map(method -> "\"" + method + "\"").toList()) + "]";
         return "{\"issuer\":\"" + issuer + "\",\"authorization_endpoint\":\"" + mcp.url() + "/oauth2/authorize\","
                 + "\"token_endpoint\":\"" + (advertisingPlainHttpTokenEndpoint ? "http://example.com/token" : mcp.url() + "/oauth2/token") + "\""
-                + registration + ",\"scopes_supported\":[\"mcp:read\"]" + authMethods + pkce + "}";
+                + registration + ",\"scopes_supported\":[\"mcp:read\"]" + pkce + "}";
     }
 
     private void register(HttpExchange exchange) throws IOException {
@@ -343,18 +333,14 @@ public final class FakeOAuthServer {
         }
     }
 
-    /** A client registered with a secret must present it, by HTTP Basic or in the form; the client id may come from either. */
+    /** A client registered with a secret must present it by HTTP Basic, form-encoded as RFC 6749 section 2.3.1 says. */
     private boolean authenticated(Map<String, String> form, String authorization) {
-        var presentedId = form.getOrDefault("client_id", "");
-        var presentedSecret = form.getOrDefault("client_secret", "");
-        if (authorization != null && authorization.startsWith("Basic ")) {
-            var decoded = new String(Base64.getDecoder().decode(authorization.substring("Basic ".length())), StandardCharsets.UTF_8).split(":", 2);
-            presentedId = URLDecoder.decode(decoded[0], StandardCharsets.UTF_8);
-            presentedSecret = decoded.length > 1 ? URLDecoder.decode(decoded[1], StandardCharsets.UTF_8) : "";
-            form.put("client_id", presentedId);
-        }
-        var required = secretsByClient.get(presentedId);
-        return required == null || required.equals(presentedSecret);
+        if (authorization == null || !authorization.startsWith("Basic ")) return !secretsByClient.containsKey(form.getOrDefault("client_id", ""));
+        var decoded = new String(Base64.getDecoder().decode(authorization.substring("Basic ".length())), StandardCharsets.UTF_8).split(":", 2);
+        var clientId = URLDecoder.decode(decoded[0], StandardCharsets.UTF_8);
+        form.put("client_id", clientId);
+        var required = secretsByClient.get(clientId);
+        return required == null || required.equals(URLDecoder.decode(decoded.length > 1 ? decoded[1] : "", StandardCharsets.UTF_8));
     }
 
     private void answerCodeGrant(HttpExchange exchange, Map<String, String> form) throws IOException {
