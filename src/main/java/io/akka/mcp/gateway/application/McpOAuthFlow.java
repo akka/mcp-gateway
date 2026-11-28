@@ -78,10 +78,6 @@ public class McpOAuthFlow {
     private final Optional<TokenMcpConfig.OAuthClient> preRegisteredClient;
 
     /** {@code loopbackHttpAllowed} is for a connector that is itself on loopback http, which only tests and local runs use. */
-    public McpOAuthFlow(HttpClientProvider httpClientProvider, String mcpEndpointUrl, boolean loopbackHttpAllowed) {
-        this(httpClientProvider, mcpEndpointUrl, loopbackHttpAllowed, Optional.empty());
-    }
-
     public McpOAuthFlow(HttpClientProvider httpClientProvider, String mcpEndpointUrl, boolean loopbackHttpAllowed,
                         Optional<TokenMcpConfig.OAuthClient> preRegisteredClient) {
         this.httpClientProvider = httpClientProvider;

@@ -53,6 +53,10 @@ public class TokenMcpOAuthEndpoint extends AbstractProtectedEndpoint {
         McpOAuthFlow flow() {
             return source.flow();
         }
+
+        boolean usesRegisteredClient() {
+            return flow().preRegisteredClient().isPresent();
+        }
     }
 
     private record Verified(OAuthGrant.Issued issued, List<RemoteMcpClient.ToolEntry> tools) {}
@@ -122,7 +126,7 @@ public class TokenMcpOAuthEndpoint extends AbstractProtectedEndpoint {
             verified = exchangeAndVerify(signIn, pending.get(), code.get());
         } catch (McpOAuthFlow.FlowException e) {
             log.warn("{} sign-in was refused: {}", client.getMcpId(), e.getMessage());
-            if (e.clientRejected()) forgetRegistration(signIn);
+            if (e.clientRejected() && !signIn.usesRegisteredClient()) forgetRegistration(signIn);
             return failed(client, session, "TOKEN_EXCHANGE", page(StatusCodes.BAD_GATEWAY, "The sign-in could not be completed. Try again."));
         } catch (Exception e) {
             log.warn("{} access check failed: {}", client.getMcpId(), UpstreamFailure.describe(e));
@@ -152,7 +156,7 @@ public class TokenMcpOAuthEndpoint extends AbstractProtectedEndpoint {
 
     /** One registered client serves every user, so it is registered again only when it is missing, stale, or for another redirect address or resource. */
     private OAuthClientRegistration registrationFor(SignIn signIn) throws McpOAuthFlow.FlowException {
-        if (signIn.flow().preRegisteredClient().isPresent()) return signIn.flow().forPreRegisteredClient(redirectUri);
+        if (signIn.usesRegisteredClient()) return signIn.flow().forPreRegisteredClient(redirectUri);
         var kept = signIn.source().keptRegistration()
                 .filter(registration -> registration.isReusableFor(redirectUri, signIn.flow().resource(), Instant.now()));
         if (kept.isPresent()) return kept.get();
