@@ -57,6 +57,8 @@ public class TokenMcpOAuthIntegrationTest extends TestKitSupport {
 
     private static final FakeMcpServer UPSTREAM = FakeMcpServer.start().advertising(new AdvertisedTool("get_item", true));
     private static final FakeOAuthServer OAUTH = FakeOAuthServer.mountedOn(UPSTREAM);
+    private static final String OAUTH_SETTING = "token-mcps = \"\"\"" + TokenMcpFixtures.entries(TokenMcpFixtures.withSetting(
+            TokenMcpFixtures.oauthEntry(UPSTREAM.url(), APP_ID), TokenMcpFixtures.EXTRA_HEADER_SETTING)) + "\"\"\"";
 
     @AfterAll
     public static void stopFakeUpstream() {
@@ -70,7 +72,7 @@ public class TokenMcpOAuthIntegrationTest extends TestKitSupport {
                 mcp.base-url = "%s"
                 okta.groups.reader = "%s"
                 okta.groups.writer = "%s"
-                """.formatted(TokenMcpFixtures.oauthSetting(UPSTREAM.url(), APP_ID), GATEWAY_ORIGIN, READER_GROUP, WRITER_GROUP));
+                """.formatted(OAUTH_SETTING, GATEWAY_ORIGIN, READER_GROUP, WRITER_GROUP));
     }
 
     @BeforeEach
@@ -291,6 +293,23 @@ public class TokenMcpOAuthIntegrationTest extends TestKitSupport {
         OAUTH.publishingOnlyOpenIdMetadata();
 
         assertThat(startConnecting(signIn()).status()).isEqualTo(302);
+    }
+
+    @Test
+    public void anExtraHeader_goesWithTheAccessToken_andNotWithTheDiscoveryRegistrationOrTokenRequests() throws Exception {
+        var user = connectedUser();
+        callTool(user, GET_ITEM);
+
+        var requests = UPSTREAM.receivedRequests();
+        var withTheToken = requests.stream().filter(request -> request.path().equals("/mcp") && request.header("Authorization") != null).toList();
+        var signInRequests = requests.stream().filter(request -> !withTheToken.contains(request)).toList();
+
+        assertThat(withTheToken).isNotEmpty().allSatisfy(request ->
+                assertThat(request.header(TokenMcpFixtures.EXTRA_HEADER_NAME)).isEqualTo(TokenMcpFixtures.EXTRA_HEADER_VALUE));
+        assertThat(signInRequests).extracting(FakeMcpServer.ReceivedRequest::path)
+                .contains("/mcp", "/oauth2/register", "/oauth2/token")
+                .anyMatch(path -> path.startsWith("/.well-known/"));
+        assertThat(signInRequests).allSatisfy(request -> assertThat(request.header(TokenMcpFixtures.EXTRA_HEADER_NAME)).isNull());
     }
 
     @Test
