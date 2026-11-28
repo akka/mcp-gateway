@@ -16,6 +16,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 
 /**
@@ -24,7 +25,16 @@ import java.util.regex.Pattern;
  * turns a connector off and never opens it.
  */
 public record TokenMcpConfig(String id, String name, String toolPrefix, String mcpUrl, String oktaAppId,
-                             boolean recordToolContent, Optional<String> connectHint, AuthMode auth) {
+                             boolean recordToolContent, Optional<String> connectHint, AuthMode auth,
+                             Optional<OAuthClient> oauthClient) {
+
+    public TokenMcpConfig(String id, String name, String toolPrefix, String mcpUrl, String oktaAppId,
+                          boolean recordToolContent, Optional<String> connectHint, AuthMode auth) {
+        this(id, name, toolPrefix, mcpUrl, oktaAppId, recordToolContent, connectHint, auth, Optional.empty());
+    }
+
+    /** A client the operator registered with the server's authorization server, and the variable that holds its secret. */
+    public record OAuthClient(String clientId, String secretEnv) {}
 
     /** How a user connects: by pasting a token the server issued, or by signing in through the server's OAuth. */
     public enum AuthMode {
@@ -52,7 +62,9 @@ public record TokenMcpConfig(String id, String name, String toolPrefix, String m
     private static final int MAX_NAME_LENGTH = 60;
     private static final int MAX_HINT_LENGTH = 300;
     private static final Set<String> KNOWN_KEYS = Set.of(
-            "id", "name", "tool-prefix", "mcp-url", "okta-app-id", "record-tool-content", "connect-hint", "auth");
+            "id", "name", "tool-prefix", "mcp-url", "okta-app-id", "record-tool-content", "connect-hint", "auth",
+            "oauth-client-id", "oauth-client-secret-env");
+    private static final Pattern VARIABLE_NAME = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
     private static final Map<String, List<TokenMcpConfig>> PARSED = new ConcurrentHashMap<>();
 
     /** The connectors the operator set up. Each distinct setting is parsed, and its problems logged, once. */
@@ -96,6 +108,10 @@ public record TokenMcpConfig(String id, String name, String toolPrefix, String m
     }
 
     static List<TokenMcpConfig> parse(String json) {
+        return parse(json, System::getenv);
+    }
+
+    static List<TokenMcpConfig> parse(String json, Function<String, String> environment) {
         JsonNode root;
         try {
             root = MAPPER.readTree(json.isBlank() ? "[]" : json);
@@ -109,7 +125,7 @@ public record TokenMcpConfig(String id, String name, String toolPrefix, String m
         }
         var accepted = new ArrayList<TokenMcpConfig>();
         for (int i = 0; i < root.size(); i++) {
-            switch (parseEntry(root.get(i))) {
+            switch (parseEntry(root.get(i), environment)) {
                 case Invalid invalid -> log.error("token-mcps entry {} is skipped: {}", i + 1, invalid.problem());
                 case Valid valid -> addUnlessClashing(accepted, valid.config(), i + 1);
             }
@@ -137,9 +153,13 @@ public record TokenMcpConfig(String id, String name, String toolPrefix, String m
 
     private record Valid(TokenMcpConfig config) implements Parsed {}
 
-    private record Invalid(String problem) implements Parsed {}
+    private sealed interface ParsedClient permits ClientOrNone, Invalid {}
 
-    private static Parsed parseEntry(JsonNode node) {
+    private record ClientOrNone(Optional<OAuthClient> client) implements ParsedClient {}
+
+    private record Invalid(String problem) implements Parsed, ParsedClient {}
+
+    private static Parsed parseEntry(JsonNode node, Function<String, String> environment) {
         if (!node.isObject()) return new Invalid("it is not an object");
         var unknown = node.properties().stream().map(Map.Entry::getKey).filter(key -> !KNOWN_KEYS.contains(key)).findFirst();
         if (unknown.isPresent()) return new Invalid("unknown setting " + shortened(unknown.get()));
@@ -170,8 +190,26 @@ public record TokenMcpConfig(String id, String name, String toolPrefix, String m
         }
         var auth = node.has("auth") ? text(node, "auth").flatMap(AuthMode::fromSetting) : Optional.of(AuthMode.TOKEN);
         if (auth.isEmpty()) return new Invalid("auth must be \"token\" or \"oauth\"");
-        return new Valid(new TokenMcpConfig(id.get(), name.get(), prefix.get(), normalized(mcpUrl.get().strip()), oktaAppId.get().strip(),
-                node.path("record-tool-content").asBoolean(false), hint, auth.get()));
+        return switch (parseOAuthClient(node, auth.get(), environment)) {
+            case Invalid invalid -> invalid;
+            case ClientOrNone configured -> new Valid(new TokenMcpConfig(id.get(), name.get(), prefix.get(), normalized(mcpUrl.get().strip()),
+                    oktaAppId.get().strip(), node.path("record-tool-content").asBoolean(false), hint, auth.get(), configured.client()));
+        };
+    }
+
+    /** The secret is read from the variable when it is needed, so this only checks that the variable holds one. A refusal names the setting, never its text. */
+    private static ParsedClient parseOAuthClient(JsonNode node, AuthMode auth, Function<String, String> environment) {
+        if (!node.has("oauth-client-id") && !node.has("oauth-client-secret-env")) return new ClientOrNone(Optional.empty());
+        if (auth != AuthMode.OAUTH) return new Invalid("oauth-client-id and oauth-client-secret-env need \"auth\": \"oauth\"");
+        var clientId = text(node, "oauth-client-id").map(String::strip).filter(id -> !id.isEmpty());
+        var variable = text(node, "oauth-client-secret-env").filter(VARIABLE_NAME.asMatchPredicate());
+        if (clientId.isEmpty() || variable.isEmpty()) {
+            return new Invalid("oauth-client-id must be a client id and oauth-client-secret-env the name of an environment variable, and both must be set");
+        }
+        if (Optional.ofNullable(environment.apply(variable.get())).map(String::strip).filter(value -> !value.isEmpty()).isEmpty()) {
+            return new Invalid("the variable named by oauth-client-secret-env is not set or is empty");
+        }
+        return new ClientOrNone(Optional.of(new OAuthClient(clientId.get(), variable.get())));
     }
 
     /** The scheme in lowercase, which the HTTP client requires, and no trailing slashes, because the gateway adds the path. */
