@@ -296,15 +296,20 @@ public class TokenMcpOAuthIntegrationTest extends TestKitSupport {
     }
 
     @Test
-    public void anExtraHeader_isSentWithTheAccessTokenOnTheListingAndOnTheCall() throws Exception {
+    public void anExtraHeader_goesWithTheAccessToken_andNotWithTheDiscoveryRegistrationOrTokenRequests() throws Exception {
         var user = connectedUser();
         callTool(user, GET_ITEM);
 
-        var sentWithTheToken = UPSTREAM.receivedRequests().stream().filter(request -> request.header("Authorization") != null).toList();
-        assertThat(sentWithTheToken).extracting(FakeMcpServer.ReceivedRequest::method)
-                .contains("initialize", "notifications/initialized", "tools/list", "tools/call");
-        assertThat(sentWithTheToken).allSatisfy(request ->
+        var requests = UPSTREAM.receivedRequests();
+        var withTheToken = requests.stream().filter(request -> request.path().equals("/mcp") && request.header("Authorization") != null).toList();
+        var signInRequests = requests.stream().filter(request -> !withTheToken.contains(request)).toList();
+
+        assertThat(withTheToken).isNotEmpty().allSatisfy(request ->
                 assertThat(request.header(TokenMcpFixtures.EXTRA_HEADER_NAME)).isEqualTo(TokenMcpFixtures.EXTRA_HEADER_VALUE));
+        assertThat(signInRequests).extracting(FakeMcpServer.ReceivedRequest::path)
+                .contains("/mcp", "/oauth2/register", "/oauth2/token")
+                .anyMatch(path -> path.startsWith("/.well-known/"));
+        assertThat(signInRequests).allSatisfy(request -> assertThat(request.header(TokenMcpFixtures.EXTRA_HEADER_NAME)).isNull());
     }
 
     @Test

@@ -12,7 +12,6 @@ import java.net.URI;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -70,11 +69,7 @@ public record TokenMcpConfig(String id, String name, String toolPrefix, String m
     private static final Set<String> KNOWN_KEYS = Set.of(
             "id", "name", "tool-prefix", "mcp-url", "okta-app-id", "record-tool-content", "connect-hint", "auth", "extra-header");
     private static final Set<String> EXTRA_HEADER_KEYS = Set.of("name", "value-env");
-    private static final Set<String> RESERVED_HEADERS = Set.of(
-            "authorization", "proxy-authorization", "cookie", "set-cookie", "host", "content-type", "content-length",
-            "content-encoding", "transfer-encoding", "connection", "upgrade", "te", "trailer", "expect", "accept",
-            "mcp-session-id", "mcp-protocol-version", "last-event-id");
-    private static final Pattern HEADER_NAME = Pattern.compile("[A-Za-z][A-Za-z0-9-]{0,63}");
+    private static final Pattern HEADER_NAME = Pattern.compile("[Xx]-[A-Za-z0-9-]{1,62}");
     private static final Pattern ENV_NAME = Pattern.compile("[A-Z][A-Z0-9_]{0,63}");
     private static final Pattern HEADER_VALUE = Pattern.compile("[\\x21-\\x7E]{1,512}");
     private static final Map<String, List<TokenMcpConfig>> PARSED = new ConcurrentHashMap<>();
@@ -217,8 +212,8 @@ public record TokenMcpConfig(String id, String name, String toolPrefix, String m
             return new Invalid("extra-header must be an object with only name and value-env");
         }
         var name = text(setting, "name").filter(HEADER_NAME.asMatchPredicate());
-        if (name.isEmpty() || RESERVED_HEADERS.contains(name.get().toLowerCase(Locale.ROOT))) {
-            return new Invalid("extra-header name must be letters, digits and hyphens, starting with a letter, and not a header the gateway sets itself");
+        if (name.isEmpty()) {
+            return new Invalid("extra-header name must be a custom header: X- followed by letters, digits and hyphens, up to 64 characters");
         }
         var variable = text(setting, "value-env").filter(ENV_NAME.asMatchPredicate());
         if (variable.isEmpty()) {

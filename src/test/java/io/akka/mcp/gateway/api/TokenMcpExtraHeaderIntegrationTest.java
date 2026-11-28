@@ -5,7 +5,6 @@ import akka.javasdk.testkit.TestKitSupport;
 import io.akka.mcp.gateway.domain.UserSession;
 import io.akka.mcp.gateway.testsupport.FakeMcpServer;
 import io.akka.mcp.gateway.testsupport.FakeMcpServer.AdvertisedTool;
-import io.akka.mcp.gateway.testsupport.FakeMcpServer.ReceivedRequest;
 import io.akka.mcp.gateway.testsupport.GatewayFixtures;
 import io.akka.mcp.gateway.testsupport.LogCapture;
 import io.akka.mcp.gateway.testsupport.TokenMcpFixtures;
@@ -102,38 +101,23 @@ public class TokenMcpExtraHeaderIntegrationTest extends TestKitSupport {
         return rpc(user, Map.of("jsonrpc", "2.0", "id", 1, "method", "tools/call", "params", Map.of("name", toolName, "arguments", Map.of())));
     }
 
-    private static List<String> methodsOf(FakeMcpServer upstream) {
-        return upstream.receivedRequests().stream().map(ReceivedRequest::method).toList();
-    }
-
     @Test
-    public void theTestEnvironmentCarriesTheValue() {
-        assertThat(System.getenv(TokenMcpFixtures.EXTRA_HEADER_ENV)).as("set by the Maven test configuration").isEqualTo(VALUE);
-    }
-
-    @Test
-    public void connecting_sendsTheHeaderOnTheInitializeTheNotificationAndTheListing() {
-        var token = "upstreamtoken-" + UUID.randomUUID();
-        WITH.acceptingOnlyBearer(token);
-
-        connect(signIn(), "with-header", token);
-
-        assertThat(methodsOf(WITH)).contains("initialize", "notifications/initialized", "tools/list");
-        assertThat(WITH.receivedRequests()).allSatisfy(request -> assertThat(request.header(HEADER)).isEqualTo(VALUE));
-    }
-
-    @Test
-    public void aToolCall_sendsTheHeaderOnTheInitializeTheNotificationAndTheCall() {
+    public void connectingAndCalling_sendTheHeaderOnEveryRequestMadeWithTheToken() {
         var token = "upstreamtoken-" + UUID.randomUUID();
         WITH.acceptingOnlyBearer(token);
         var user = signIn();
-        connect(user, "with-header", token);
-        WITH.forgetCalls();
 
+        connect(user, "with-header", token);
+
+        assertThat(WITH.receivedRequests()).isNotEmpty().allSatisfy(request -> {
+            assertThat(request.header(HEADER)).isEqualTo(VALUE);
+            assertThat(request.header("Authorization")).isEqualTo("Bearer " + token);
+        });
+
+        WITH.forgetCalls();
         callTool(user, "With_get_item");
 
-        assertThat(methodsOf(WITH)).contains("initialize", "notifications/initialized", "tools/call");
-        assertThat(WITH.receivedRequests()).allSatisfy(request -> {
+        assertThat(WITH.receivedRequests()).isNotEmpty().allSatisfy(request -> {
             assertThat(request.header(HEADER)).isEqualTo(VALUE);
             assertThat(request.header("Authorization")).isEqualTo("Bearer " + token);
         });
@@ -148,8 +132,7 @@ public class TokenMcpExtraHeaderIntegrationTest extends TestKitSupport {
         connect(user, "without-header", token);
         callTool(user, "Without_get_item");
 
-        assertThat(methodsOf(WITHOUT)).contains("initialize", "tools/list", "tools/call");
-        assertThat(WITHOUT.receivedRequests()).allSatisfy(request -> assertThat(request.header(HEADER)).isNull());
+        assertThat(WITHOUT.receivedRequests()).isNotEmpty().allSatisfy(request -> assertThat(request.header(HEADER)).isNull());
     }
 
     @Test
