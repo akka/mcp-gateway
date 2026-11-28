@@ -57,6 +57,8 @@ public class TokenMcpOAuthIntegrationTest extends TestKitSupport {
 
     private static final FakeMcpServer UPSTREAM = FakeMcpServer.start().advertising(new AdvertisedTool("get_item", true));
     private static final FakeOAuthServer OAUTH = FakeOAuthServer.mountedOn(UPSTREAM);
+    private static final String OAUTH_SETTING = "token-mcps = \"\"\"" + TokenMcpFixtures.entries(TokenMcpFixtures.withSetting(
+            TokenMcpFixtures.oauthEntry(UPSTREAM.url(), APP_ID), TokenMcpFixtures.EXTRA_HEADER_SETTING)) + "\"\"\"";
 
     @AfterAll
     public static void stopFakeUpstream() {
@@ -70,7 +72,7 @@ public class TokenMcpOAuthIntegrationTest extends TestKitSupport {
                 mcp.base-url = "%s"
                 okta.groups.reader = "%s"
                 okta.groups.writer = "%s"
-                """.formatted(TokenMcpFixtures.oauthSetting(UPSTREAM.url(), APP_ID), GATEWAY_ORIGIN, READER_GROUP, WRITER_GROUP));
+                """.formatted(OAUTH_SETTING, GATEWAY_ORIGIN, READER_GROUP, WRITER_GROUP));
     }
 
     @BeforeEach
@@ -291,6 +293,18 @@ public class TokenMcpOAuthIntegrationTest extends TestKitSupport {
         OAUTH.publishingOnlyOpenIdMetadata();
 
         assertThat(startConnecting(signIn()).status()).isEqualTo(302);
+    }
+
+    @Test
+    public void anExtraHeader_isSentWithTheAccessTokenOnTheListingAndOnTheCall() throws Exception {
+        var user = connectedUser();
+        callTool(user, GET_ITEM);
+
+        var sentWithTheToken = UPSTREAM.receivedRequests().stream().filter(request -> request.header("Authorization") != null).toList();
+        assertThat(sentWithTheToken).extracting(FakeMcpServer.ReceivedRequest::method)
+                .contains("initialize", "notifications/initialized", "tools/list", "tools/call");
+        assertThat(sentWithTheToken).allSatisfy(request ->
+                assertThat(request.header(TokenMcpFixtures.EXTRA_HEADER_NAME)).isEqualTo(TokenMcpFixtures.EXTRA_HEADER_VALUE));
     }
 
     @Test

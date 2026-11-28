@@ -1,9 +1,13 @@
 package io.akka.mcp.gateway.application;
 
 import com.typesafe.config.ConfigFactory;
+import io.akka.mcp.gateway.testsupport.LogCapture;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.function.Function;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -213,6 +217,104 @@ public class TokenMcpConfigTest {
         var sameName = VALID.replace("\"billing\"", "\"invoices\"").replace("Billing_", "Invoices_").replace("\"Billing\"", "\"BILLING\"");
 
         assertThat(TokenMcpConfig.parse("[" + VALID + "," + sameName + "]")).extracting(TokenMcpConfig::id).containsExactly("billing");
+    }
+
+    private static final String SECRET_VALUE = "extra-header-secret-value-0123456789";
+    private static final String EXTRA_HEADER = "\"extra-header\":{\"name\":\"X-Client-Credential\",\"value-env\":\"CLIENT_CREDENTIAL\"}";
+
+    private static Function<String, String> environment(String name, String value) {
+        return Map.of(name, value)::get;
+    }
+
+    private static List<TokenMcpConfig> parseWithExtraHeader(String setting, Function<String, String> environment) {
+        return TokenMcpConfig.parse("[" + entry(setting) + "]", environment);
+    }
+
+    @Test
+    public void withoutAnExtraHeaderSetting_noHeaderIsSet() {
+        assertThat(TokenMcpConfig.parse("[" + VALID + "]")).singleElement().satisfies(c -> assertThat(c.extraHeader()).isEmpty());
+    }
+
+    @Test
+    public void anExtraHeader_takesItsValueFromTheNamedVariable() {
+        var parsed = parseWithExtraHeader(EXTRA_HEADER, environment("CLIENT_CREDENTIAL", "  " + SECRET_VALUE + "\n"));
+
+        assertThat(parsed).singleElement().satisfies(c -> assertThat(c.extraHeader())
+                .hasValueSatisfying(header -> assertThat(header).isEqualTo(new TokenMcpConfig.ExtraHeader("X-Client-Credential", SECRET_VALUE))));
+    }
+
+    @Test
+    public void anExtraHeader_isReadForBothAuthModes() {
+        var oauth = parseWithExtraHeader("\"auth\":\"oauth\"," + EXTRA_HEADER, environment("CLIENT_CREDENTIAL", SECRET_VALUE));
+
+        assertThat(oauth).singleElement().satisfies(c -> {
+            assertThat(c.auth()).isEqualTo(TokenMcpConfig.AuthMode.OAUTH);
+            assertThat(c.extraHeader()).isPresent();
+        });
+    }
+
+    @Test
+    public void anExtraHeader_isInNoPrintedForm() {
+        var config = parseWithExtraHeader(EXTRA_HEADER, environment("CLIENT_CREDENTIAL", SECRET_VALUE)).get(0);
+
+        assertThat(config.toString()).doesNotContain(SECRET_VALUE);
+        assertThat(config.extraHeader().orElseThrow().toString()).isEqualTo("ExtraHeader[name=X-Client-Credential]");
+        assertThat(config.extraHeader().toString()).doesNotContain(SECRET_VALUE);
+    }
+
+    @Test
+    public void aNameThatIsNotAHeaderName_skipsTheEntry() {
+        for (var name : List.of("", "1Credential", "X Credential", "X-Credential:", "X_Credential\\r\\nInjected", "X-" + "a".repeat(63))) {
+            var setting = "\"extra-header\":{\"name\":\"" + name + "\",\"value-env\":\"CLIENT_CREDENTIAL\"}";
+            assertThat(parseWithExtraHeader(setting, environment("CLIENT_CREDENTIAL", SECRET_VALUE))).as(name).isEmpty();
+        }
+    }
+
+    @Test
+    public void aHeaderTheGatewaySetsItself_skipsTheEntry_whateverTheCase() {
+        for (var name : List.of("Authorization", "authorization", "Proxy-Authorization", "Cookie", "Set-Cookie", "Host", "Content-Type",
+                "Content-Length", "Content-Encoding", "Transfer-Encoding", "Connection", "Upgrade", "TE", "Trailer", "Expect", "Accept",
+                "Mcp-Session-Id", "MCP-SESSION-ID", "Mcp-Protocol-Version", "Last-Event-Id")) {
+            var setting = "\"extra-header\":{\"name\":\"" + name + "\",\"value-env\":\"CLIENT_CREDENTIAL\"}";
+            assertThat(parseWithExtraHeader(setting, environment("CLIENT_CREDENTIAL", SECRET_VALUE))).as(name).isEmpty();
+        }
+    }
+
+    @Test
+    public void aMalformedExtraHeaderSetting_skipsTheEntry() {
+        var environment = environment("CLIENT_CREDENTIAL", SECRET_VALUE);
+
+        assertThat(parseWithExtraHeader("\"extra-header\":\"X-Client-Credential\"", environment)).isEmpty();
+        assertThat(parseWithExtraHeader("\"extra-header\":{\"name\":\"X-Client-Credential\"}", environment)).isEmpty();
+        assertThat(parseWithExtraHeader("\"extra-header\":{\"value-env\":\"CLIENT_CREDENTIAL\"}", environment)).isEmpty();
+        assertThat(parseWithExtraHeader("\"extra-header\":{\"name\":\"X-Client-Credential\",\"value-env\":\"CLIENT_CREDENTIAL\",\"value\":\"x\"}",
+                environment)).isEmpty();
+        assertThat(parseWithExtraHeader("\"extra-header\":{\"name\":\"X-Client-Credential\",\"value-env\":\"client credential\"}", environment)).isEmpty();
+        assertThat(parseWithExtraHeader("\"extra-header\":{\"name\":\"X-Client-Credential\",\"value-env\":\"\"}", environment)).isEmpty();
+    }
+
+    @Test
+    public void aVariableThatIsNotSetOrIsBlank_skipsTheEntry() {
+        assertThat(parseWithExtraHeader(EXTRA_HEADER, name -> null)).isEmpty();
+        assertThat(parseWithExtraHeader(EXTRA_HEADER, environment("CLIENT_CREDENTIAL", ""))).isEmpty();
+        assertThat(parseWithExtraHeader(EXTRA_HEADER, environment("CLIENT_CREDENTIAL", " \n"))).isEmpty();
+    }
+
+    @Test
+    public void aValueOverTheLimitOrWithUnsafeCharacters_skipsTheEntry() {
+        assertThat(parseWithExtraHeader(EXTRA_HEADER, environment("CLIENT_CREDENTIAL", "v".repeat(512)))).hasSize(1);
+        assertThat(parseWithExtraHeader(EXTRA_HEADER, environment("CLIENT_CREDENTIAL", "v".repeat(513)))).isEmpty();
+        assertThat(parseWithExtraHeader(EXTRA_HEADER, environment("CLIENT_CREDENTIAL", "two words"))).isEmpty();
+        assertThat(parseWithExtraHeader(EXTRA_HEADER, environment("CLIENT_CREDENTIAL", "value\r\nInjected: yes"))).isEmpty();
+        assertThat(parseWithExtraHeader(EXTRA_HEADER, environment("CLIENT_CREDENTIAL", "caf\u00e9"))).isEmpty();
+    }
+
+    @Test
+    public void anEntrySkippedForABadValue_logsTheVariableButNeverTheValue() throws Throwable {
+        var logged = LogCapture.during(() ->
+                assertThat(parseWithExtraHeader(EXTRA_HEADER, environment("CLIENT_CREDENTIAL", SECRET_VALUE + " and more"))).isEmpty());
+
+        assertThat(String.join("\n", logged)).contains("CLIENT_CREDENTIAL").doesNotContain(SECRET_VALUE);
     }
 
     private static boolean usable(String url, String appId) {

@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
@@ -42,6 +43,13 @@ public final class FakeMcpServer implements AutoCloseable {
 
     public record ReceivedCall(String tool, String authorization, String token) {}
 
+    /** One HTTP request as it arrived: the JSON-RPC method it carried (empty when it carried none) and its headers. */
+    public record ReceivedRequest(String method, Map<String, String> headers) {
+        public String header(String name) {
+            return headers.get(name);
+        }
+    }
+
     private static final ObjectMapper MAPPER = new ObjectMapper();
     /** A tool whose call comes back as a tool-level error, and the text it carries. */
     public static final String ERROR_RESULT_TOOL = "tool_answering_with_an_error";
@@ -62,6 +70,7 @@ public final class FakeMcpServer implements AutoCloseable {
     private final HttpServer server;
     private final ExecutorService executor = Executors.newCachedThreadPool();
     private final List<ReceivedCall> calls = new CopyOnWriteArrayList<>();
+    private final List<ReceivedRequest> received = new CopyOnWriteArrayList<>();
     private volatile List<AdvertisedTool> tools = List.of();
     private final AtomicInteger requests = new AtomicInteger();
     private volatile Predicate<String> authorizationAccepted = header -> true;
@@ -162,8 +171,14 @@ public final class FakeMcpServer implements AutoCloseable {
         return calls.stream().filter(c -> c.tool().equals(tool)).toList();
     }
 
+    /** Every HTTP request received so far, in order, with the JSON-RPC method it carried and its headers. */
+    public List<ReceivedRequest> receivedRequests() {
+        return List.copyOf(received);
+    }
+
     public void forgetCalls() {
         calls.clear();
+        received.clear();
     }
 
     @Override
@@ -175,19 +190,19 @@ public final class FakeMcpServer implements AutoCloseable {
     private void handle(HttpExchange exchange) throws IOException {
         try (exchange) {
             requests.incrementAndGet();
+            var body = exchange.getRequestBody().readAllBytes();
+            received.add(new ReceivedRequest(methodOf(body), headersOf(exchange)));
             if (forcedStatus != NO_FORCED_STATUS) {
-                exchange.getRequestBody().readAllBytes();
                 if (!forcedLocation.equals(NO_LOCATION)) exchange.getResponseHeaders().add("Location", forcedLocation);
                 answerWithFailure(exchange, forcedStatus);
                 return;
             }
             if (!authorizationAccepted.test(exchange.getRequestHeaders().getFirst("Authorization"))) {
-                exchange.getRequestBody().readAllBytes();
                 if (!challenge.isEmpty()) exchange.getResponseHeaders().add("WWW-Authenticate", challenge);
                 answerWithFailure(exchange, UNAUTHORIZED);
                 return;
             }
-            var request = MAPPER.readTree(exchange.getRequestBody());
+            var request = MAPPER.readTree(body);
             var method = request.path("method").asText();
             if (request.path("id").isMissingNode()) {
                 exchange.sendResponseHeaders(202, -1);
@@ -229,6 +244,20 @@ public final class FakeMcpServer implements AutoCloseable {
     public FakeMcpServer challengingWith(String wwwAuthenticate) {
         this.challenge = wwwAuthenticate;
         return this;
+    }
+
+    private static String methodOf(byte[] body) {
+        try {
+            return MAPPER.readTree(body).path("method").asText();
+        } catch (IOException e) {
+            return "";
+        }
+    }
+
+    private static Map<String, String> headersOf(HttpExchange exchange) {
+        var headers = new TreeMap<String, String>(String.CASE_INSENSITIVE_ORDER);
+        exchange.getRequestHeaders().forEach((name, values) -> headers.put(name, values.get(0)));
+        return headers;
     }
 
     private static void answerWithFailure(HttpExchange exchange, int status) throws IOException {
