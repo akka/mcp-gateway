@@ -86,8 +86,8 @@ public class TokenMcpOAuthEndpoint extends AbstractProtectedEndpoint {
             var registration = registrationFor(signIn);
             var state = id + STATE_SEPARATOR + UUID.randomUUID();
             var verifier = McpOAuthFlow.newCodeVerifier();
-            signIn.source().begin(session.email(),
-                    Pending.startedAt(Instant.now(), state, verifier, registration.clientId(), registration.tokenEndpoint(), signIn.flow().resource()));
+            signIn.source().begin(session.email(), Pending.startedAt(Instant.now(), state, verifier, registration.clientId(),
+                    registration.tokenEndpoint(), signIn.flow().resource(), registration.clientAuth()));
             return redirectTo(signIn.flow().authorizeUrl(registration, state, verifier));
         } catch (Exception e) {
             log.warn("{} sign-in could not be started: {}", id, e instanceof McpOAuthFlow.FlowException ? e.getMessage() : UpstreamFailure.describe(e));
@@ -122,7 +122,7 @@ public class TokenMcpOAuthEndpoint extends AbstractProtectedEndpoint {
             verified = exchangeAndVerify(signIn, pending.get(), code.get());
         } catch (McpOAuthFlow.FlowException e) {
             log.warn("{} sign-in was refused: {}", client.getMcpId(), e.getMessage());
-            if (e.clientRejected()) forgetRegistration(signIn);
+            if (e.clientRejected() && signIn.flow().preRegisteredClient().isEmpty()) forgetRegistration(signIn);
             return failed(client, session, "TOKEN_EXCHANGE", page(StatusCodes.BAD_GATEWAY, "The sign-in could not be completed. Try again."));
         } catch (Exception e) {
             log.warn("{} access check failed: {}", client.getMcpId(), UpstreamFailure.describe(e));
@@ -135,7 +135,7 @@ public class TokenMcpOAuthEndpoint extends AbstractProtectedEndpoint {
         var issued = verified.issued();
         try {
             signIn.source().connect(session.email(), Tokens.issued(issued.accessToken(), issued.refreshToken(), issued.issuedAt(), issued.expiresAt(),
-                    pending.get().clientId(), pending.get().tokenEndpoint(), pending.get().resource()));
+                    pending.get().clientId(), pending.get().tokenEndpoint(), pending.get().resource(), pending.get().clientAuth()));
         } catch (Exception e) {
             log.warn("Could not keep the {} sign-in: {}", client.getMcpId(), UpstreamFailure.describe(e));
             return failed(client, session, "NOT_SAVED", page(StatusCodes.SERVICE_UNAVAILABLE, "The sign-in could not be saved. Try again shortly."));
@@ -146,12 +146,13 @@ public class TokenMcpOAuthEndpoint extends AbstractProtectedEndpoint {
     }
 
     private Verified exchangeAndVerify(SignIn signIn, Pending pending, String code) throws Exception {
-        var issued = signIn.flow().exchangeCode(pending.tokenEndpoint(), pending.clientId(), redirectUri, code, pending.codeVerifier());
+        var issued = signIn.flow().exchangeCode(pending.tokenEndpoint(), pending.clientId(), redirectUri, code, pending.codeVerifier(), pending.clientAuth());
         return new Verified(issued, signIn.client().listToolsWith(issued.accessToken()));
     }
 
     /** One registered client serves every user, so it is registered again only when it is missing, stale, or for another redirect address or resource. */
     private OAuthClientRegistration registrationFor(SignIn signIn) throws McpOAuthFlow.FlowException {
+        if (signIn.flow().preRegisteredClient().isPresent()) return signIn.flow().forPreRegisteredClient(redirectUri);
         var kept = signIn.source().keptRegistration()
                 .filter(registration -> registration.isReusableFor(redirectUri, signIn.flow().resource(), Instant.now()));
         if (kept.isPresent()) return kept.get();

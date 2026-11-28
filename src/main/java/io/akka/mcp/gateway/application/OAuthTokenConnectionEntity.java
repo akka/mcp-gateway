@@ -53,7 +53,8 @@ public class OAuthTokenConnectionEntity extends KeyValueEntity<OAuthTokenConnect
         if (!tokens.canRefresh() || !tokens.isExpired(now)) return effects().reply(current(tokens));
         if (tokens.hasLapsedFor(now, GIVE_UP_AFTER_LAPSED_FOR)) return forget(Outcome.RENEWAL_KEEPS_FAILING);
         if (tokens.isWaitingToRetry(now)) return effects().reply(whileRenewalFails(tokens, now));
-        return switch (OAuthGrant.refresh(tokens.tokenEndpoint(), tokens.clientId(), tokens.refreshToken().orElseThrow(), tokens.resource())) {
+        var refreshToken = tokens.refreshToken().orElseThrow();
+        return switch (OAuthGrant.refresh(tokens.tokenEndpoint(), tokens.clientId(), refreshToken, tokens.resource(), tokens.clientAuth())) {
             case OAuthGrant.Refreshed refreshed -> {
                 var issued = refreshed.issued();
                 var renewed = tokens.renewedWith(issued.accessToken(), issued.refreshToken(), issued.issuedAt(), issued.expiresAt());

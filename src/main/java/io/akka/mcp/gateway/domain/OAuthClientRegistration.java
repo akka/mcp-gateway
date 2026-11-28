@@ -9,9 +9,18 @@ import java.time.Instant;
  * forget the client without telling anyone.
  */
 public record OAuthClientRegistration(String clientId, String authorizationEndpoint, String tokenEndpoint, String scope,
-                                      String redirectUri, String resource, Instant registeredAt) {
+                                      String redirectUri, String resource, Instant registeredAt, ClientAuth clientAuth) {
 
     private static final Duration REUSE_FOR = Duration.ofHours(1);
+
+    public OAuthClientRegistration {
+        clientAuth = ClientAuth.orNone(clientAuth);
+    }
+
+    public OAuthClientRegistration(String clientId, String authorizationEndpoint, String tokenEndpoint, String scope,
+                                   String redirectUri, String resource, Instant registeredAt) {
+        this(clientId, authorizationEndpoint, tokenEndpoint, scope, redirectUri, resource, registeredAt, ClientAuth.NONE);
+    }
 
     public boolean isReusableFor(String wantedRedirectUri, String wantedResource, Instant now) {
         return redirectUri.equals(wantedRedirectUri) && resource.equals(wantedResource) && now.isBefore(registeredAt.plus(REUSE_FOR));

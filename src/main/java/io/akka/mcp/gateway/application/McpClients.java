@@ -71,7 +71,8 @@ public final class McpClients {
     private static BearerSource bearerSourceFor(ComponentClient componentClient, HttpClientProvider httpClientProvider, TokenMcpConfig entry) {
         return switch (entry.auth()) {
             case TOKEN -> new PastedTokenSource(componentClient, entry.id());
-            case OAUTH -> new OAuthTokenSource(componentClient, new McpOAuthFlow(httpClientProvider, entry.mcpEndpointUrl(), entry.isPlainHttp()), entry.id());
+            case OAUTH -> new OAuthTokenSource(componentClient,
+                    new McpOAuthFlow(httpClientProvider, entry.mcpEndpointUrl(), entry.isPlainHttp(), entry.oauthClient()), entry.id());
         };
     }
 

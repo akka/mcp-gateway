@@ -32,14 +32,18 @@ public final class FakeOAuthServer {
     private final AtomicInteger sequence = new AtomicInteger();
     private final Map<String, CodeGrant> grantsByCode = new ConcurrentHashMap<>();
     private final Set<String> registeredClients = ConcurrentHashMap.newKeySet();
+    private final Map<String, String> secretsByClient = new ConcurrentHashMap<>();
     private final Set<String> validRefreshTokens = ConcurrentHashMap.newKeySet();
     private final Set<String> issuedAccessTokens = ConcurrentHashMap.newKeySet();
     private final List<String> registrations = new CopyOnWriteArrayList<>();
     private final List<Issued> issued = new CopyOnWriteArrayList<>();
     private final List<Map<String, String>> tokenRequests = new CopyOnWriteArrayList<>();
+    private final List<String> tokenRequestAuthorizations = new CopyOnWriteArrayList<>();
     private volatile long accessLifetimeSeconds = 3600;
     private volatile boolean refusingRefresh;
     private volatile boolean refusingRegistration;
+    private volatile boolean withoutRegistrationEndpoint;
+    private volatile List<String> tokenEndpointAuthMethods = List.of();
     private volatile boolean tokenEndpointDown;
     private volatile boolean omittingRefreshTokens;
     private volatile boolean withoutPkce;
@@ -107,6 +111,24 @@ public final class FakeOAuthServer {
 
     public FakeOAuthServer refusingRegistration() {
         this.refusingRegistration = true;
+        return this;
+    }
+
+    /** A client registered with this server by its operator, which must authenticate to the token endpoint with this secret. */
+    public FakeOAuthServer withPreRegisteredClient(String clientId, String secret) {
+        registeredClients.add(clientId);
+        secretsByClient.put(clientId, secret);
+        return this;
+    }
+
+    public FakeOAuthServer withoutARegistrationEndpoint() {
+        this.withoutRegistrationEndpoint = true;
+        return this;
+    }
+
+    /** Lists these in {@code token_endpoint_auth_methods_supported}; without a call the metadata lists none. */
+    public FakeOAuthServer listingTokenEndpointAuthMethods(String... methods) {
+        this.tokenEndpointAuthMethods = List.of(methods);
         return this;
     }
 
@@ -194,6 +216,8 @@ public final class FakeOAuthServer {
         accessLifetimeSeconds = 3600;
         refusingRefresh = false;
         refusingRegistration = false;
+        withoutRegistrationEndpoint = false;
+        tokenEndpointAuthMethods = List.of();
         tokenEndpointDown = false;
         omittingRefreshTokens = false;
         withoutPkce = false;
@@ -211,12 +235,14 @@ public final class FakeOAuthServer {
         validRefreshTokens.clear();
         grantsByCode.clear();
         registeredClients.clear();
+        secretsByClient.clear();
         refreshStatus = 0;
         refreshError = "";
         refreshDelayMillis = 0;
         registrations.clear();
         issued.clear();
         tokenRequests.clear();
+        tokenRequestAuthorizations.clear();
         return this;
     }
 
@@ -230,6 +256,11 @@ public final class FakeOAuthServer {
 
     public List<Map<String, String>> tokenRequests() {
         return tokenRequests;
+    }
+
+    /** The {@code Authorization} header of each token request, in the same order as {@link #tokenRequests()}; empty when it had none. */
+    public List<String> tokenRequestAuthorizations() {
+        return tokenRequestAuthorizations;
     }
 
     public long refreshGrants() {
@@ -267,9 +298,12 @@ public final class FakeOAuthServer {
     private String serverMetadata() {
         var issuer = withWrongIssuer ? "https://elsewhere.example.com" : mcp.url();
         var pkce = withoutPkce ? "" : ",\"code_challenge_methods_supported\":[\"S256\"]";
+        var registration = withoutRegistrationEndpoint ? "" : ",\"registration_endpoint\":\"" + mcp.url() + "/oauth2/register\"";
+        var authMethods = tokenEndpointAuthMethods.isEmpty() ? ""
+                : ",\"token_endpoint_auth_methods_supported\":[" + String.join(",", tokenEndpointAuthMethods.stream().map(method -> "\"" + method + "\"").toList()) + "]";
         return "{\"issuer\":\"" + issuer + "\",\"authorization_endpoint\":\"" + mcp.url() + "/oauth2/authorize\","
-                + "\"token_endpoint\":\"" + (advertisingPlainHttpTokenEndpoint ? "http://example.com/token" : mcp.url() + "/oauth2/token") + "\",\"registration_endpoint\":\"" + mcp.url() + "/oauth2/register\","
-                + "\"scopes_supported\":[\"mcp:read\"]" + pkce + "}";
+                + "\"token_endpoint\":\"" + (advertisingPlainHttpTokenEndpoint ? "http://example.com/token" : mcp.url() + "/oauth2/token") + "\""
+                + registration + ",\"scopes_supported\":[\"mcp:read\"]" + authMethods + pkce + "}";
     }
 
     private void register(HttpExchange exchange) throws IOException {
@@ -290,16 +324,37 @@ public final class FakeOAuthServer {
         try (exchange) {
             var form = parseForm(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
             tokenRequests.add(form);
+            var authorization = exchange.getRequestHeaders().getFirst("Authorization");
+            tokenRequestAuthorizations.add(authorization == null ? "" : authorization);
             if (tokenEndpointDown) {
                 json(exchange, 503, "{\"error\":\"temporarily_unavailable\"}");
                 return;
             }
-            switch (form.getOrDefault("grant_type", "")) {
-                case "authorization_code" -> answerCodeGrant(exchange, form);
-                case "refresh_token" -> answerRefreshGrant(exchange, form);
+            var presented = new HashMap<>(form);
+            if (!authenticated(presented, authorization)) {
+                json(exchange, 401, "{\"error\":\"invalid_client\"}");
+                return;
+            }
+            switch (presented.getOrDefault("grant_type", "")) {
+                case "authorization_code" -> answerCodeGrant(exchange, presented);
+                case "refresh_token" -> answerRefreshGrant(exchange, presented);
                 default -> json(exchange, 400, "{\"error\":\"unsupported_grant_type\"}");
             }
         }
+    }
+
+    /** A client registered with a secret must present it, by HTTP Basic or in the form; the client id may come from either. */
+    private boolean authenticated(Map<String, String> form, String authorization) {
+        var presentedId = form.getOrDefault("client_id", "");
+        var presentedSecret = form.getOrDefault("client_secret", "");
+        if (authorization != null && authorization.startsWith("Basic ")) {
+            var decoded = new String(Base64.getDecoder().decode(authorization.substring("Basic ".length())), StandardCharsets.UTF_8).split(":", 2);
+            presentedId = URLDecoder.decode(decoded[0], StandardCharsets.UTF_8);
+            presentedSecret = decoded.length > 1 ? URLDecoder.decode(decoded[1], StandardCharsets.UTF_8) : "";
+            form.put("client_id", presentedId);
+        }
+        var required = secretsByClient.get(presentedId);
+        return required == null || required.equals(presentedSecret);
     }
 
     private void answerCodeGrant(HttpExchange exchange, Map<String, String> form) throws IOException {

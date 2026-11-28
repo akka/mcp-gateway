@@ -70,12 +70,18 @@
                 <version>3.1.2</version>
                 <configuration>
                     <excludedEnvironmentVariables>${test.excludedEnvironmentVariables}</excludedEnvironmentVariables>
+                    <environmentVariables>
+                        <GATEWAY_TEST_OAUTH_CLIENT_SECRET>oauth-client-secret-0123456789</GATEWAY_TEST_OAUTH_CLIENT_SECRET>
+                    </environmentVariables>
                 </configuration>
             </plugin>
             <plugin>
                 <artifactId>maven-failsafe-plugin</artifactId>
                 <configuration>
                     <excludedEnvironmentVariables>${test.excludedEnvironmentVariables}</excludedEnvironmentVariables>
+                    <environmentVariables>
+                        <GATEWAY_TEST_OAUTH_CLIENT_SECRET>oauth-client-secret-0123456789</GATEWAY_TEST_OAUTH_CLIENT_SECRET>
+                    </environmentVariables>
                 </configuration>
             </plugin>
         </plugins>

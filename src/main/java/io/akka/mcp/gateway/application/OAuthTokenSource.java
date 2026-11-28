@@ -9,6 +9,10 @@ import io.akka.mcp.gateway.domain.OAuthTokenConnection.Tokens;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.Optional;
 
 /** The access token a user's OAuth sign-in to one connector issued, kept in {@link OAuthTokenConnectionEntity}. */
@@ -45,7 +49,7 @@ public class OAuthTokenSource implements BearerSource {
             case GRANT_GONE -> throw new SignInEnded("the authorization server refused the refresh token");
             case RENEWAL_KEEPS_FAILING -> throw new SignInEnded("the access has been expired for ten minutes and could not be renewed");
             case CLIENT_UNKNOWN -> {
-                forgetRegistrationQuietly();
+                if (flow.preRegisteredClient().isEmpty()) forgetRegistrationQuietly();
                 throw new SignInEnded("the authorization server no longer knows the client");
             }
             case TRY_LATER -> throw new Unavailable("The sign-in could not be renewed");
@@ -97,7 +101,25 @@ public class OAuthTokenSource implements BearerSource {
         entity(userId).method(OAuthTokenConnectionEntity::connect).invoke(issued);
     }
 
+    /**
+     * The key of one user's connection. With a client the operator registered it also names the client, so tokens and
+     * started sign-ins that belong to another client are never found, used or renewed.
+     */
+    public static String keyFor(String connectorId, Optional<TokenMcpConfig.OAuthClient> preRegisteredClient, String userId) {
+        return TokenConnectionEntity.keyFor(
+                preRegisteredClient.map(client -> connectorId + "+" + fingerprint(client.clientId())).orElse(connectorId), userId);
+    }
+
+    private static String fingerprint(String clientId) {
+        try {
+            var hash = MessageDigest.getInstance("SHA-256").digest(clientId.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(hash, 0, 8);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 is not available", e);
+        }
+    }
+
     private KeyValueEntityClient entity(String userId) {
-        return componentClient.forKeyValueEntity(TokenConnectionEntity.keyFor(connectorId, userId));
+        return componentClient.forKeyValueEntity(keyFor(connectorId, flow.preRegisteredClient(), userId));
     }
 }

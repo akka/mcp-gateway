@@ -1,9 +1,13 @@
 package io.akka.mcp.gateway.application;
 
 import com.typesafe.config.ConfigFactory;
+import io.akka.mcp.gateway.testsupport.LogCapture;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.function.Function;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -213,6 +217,82 @@ public class TokenMcpConfigTest {
         var sameName = VALID.replace("\"billing\"", "\"invoices\"").replace("Billing_", "Invoices_").replace("\"Billing\"", "\"BILLING\"");
 
         assertThat(TokenMcpConfig.parse("[" + VALID + "," + sameName + "]")).extracting(TokenMcpConfig::id).containsExactly("billing");
+    }
+
+    private static final String CLIENT_SECRET = "client-secret-value-0123456789";
+    private static final String OAUTH_CLIENT = "\"auth\":\"oauth\",\"oauth-client-id\":\"registered-client\",\"oauth-client-secret-env\":\"CLIENT_SECRET\"";
+
+    private static Function<String, String> environment(String name, String value) {
+        return Map.of(name, value)::get;
+    }
+
+    private static List<TokenMcpConfig> parseWithClient(String settings, Function<String, String> environment) {
+        return TokenMcpConfig.parse("[" + entry(settings) + "]", environment);
+    }
+
+    @Test
+    public void withoutAClientSetting_theGatewayRegistersItself() {
+        assertThat(TokenMcpConfig.parse("[" + entry("\"auth\":\"oauth\"") + "]")).singleElement()
+                .satisfies(c -> assertThat(c.oauthClient()).isEmpty());
+    }
+
+    @Test
+    public void aClientAndTheVariableHoldingItsSecret_areRead_withoutTheSecret() {
+        var parsed = parseWithClient(OAUTH_CLIENT, environment("CLIENT_SECRET", " " + CLIENT_SECRET + "\n"));
+
+        assertThat(parsed).singleElement().satisfies(c -> {
+            assertThat(c.oauthClient()).contains(new TokenMcpConfig.OAuthClient("registered-client", "CLIENT_SECRET"));
+            assertThat(c.toString()).doesNotContain(CLIENT_SECRET);
+            assertThat(c.oauthClient().toString()).doesNotContain(CLIENT_SECRET);
+        });
+    }
+
+    @Test
+    public void oneOfTheTwoClientSettingsAlone_skipsTheEntry() {
+        var environment = environment("CLIENT_SECRET", CLIENT_SECRET);
+
+        assertThat(parseWithClient("\"auth\":\"oauth\",\"oauth-client-id\":\"registered-client\"", environment)).isEmpty();
+        assertThat(parseWithClient("\"auth\":\"oauth\",\"oauth-client-secret-env\":\"CLIENT_SECRET\"", environment)).isEmpty();
+    }
+
+    @Test
+    public void aClientOnAConnectorThatIsNotOauth_skipsTheEntry() {
+        var environment = environment("CLIENT_SECRET", CLIENT_SECRET);
+
+        assertThat(parseWithClient("\"oauth-client-id\":\"registered-client\",\"oauth-client-secret-env\":\"CLIENT_SECRET\"", environment)).isEmpty();
+        assertThat(parseWithClient("\"auth\":\"token\",\"oauth-client-id\":\"registered-client\",\"oauth-client-secret-env\":\"CLIENT_SECRET\"",
+                environment)).isEmpty();
+    }
+
+    @Test
+    public void aClientIdOrVariableNameThatDoesNotFit_skipsTheEntry() {
+        var environment = environment("CLIENT_SECRET", CLIENT_SECRET);
+
+        for (var id : List.of("", "two words", "with\\nnewline", "a".repeat(257), "caf\u00e9")) {
+            assertThat(parseWithClient("\"auth\":\"oauth\",\"oauth-client-id\":\"" + id + "\",\"oauth-client-secret-env\":\"CLIENT_SECRET\"", environment))
+                    .as(id).isEmpty();
+        }
+        for (var variable : List.of("", "client_secret", "1SECRET", "WITH SPACE", "A".repeat(65))) {
+            assertThat(parseWithClient("\"auth\":\"oauth\",\"oauth-client-id\":\"registered-client\",\"oauth-client-secret-env\":\"" + variable + "\"",
+                    environment)).as(variable).isEmpty();
+        }
+    }
+
+    @Test
+    public void aSecretThatIsNotSetOrDoesNotFit_skipsTheEntry() {
+        assertThat(parseWithClient(OAUTH_CLIENT, name -> null)).isEmpty();
+        assertThat(parseWithClient(OAUTH_CLIENT, environment("CLIENT_SECRET", " \n"))).isEmpty();
+        assertThat(parseWithClient(OAUTH_CLIENT, environment("CLIENT_SECRET", "s".repeat(1024)))).hasSize(1);
+        assertThat(parseWithClient(OAUTH_CLIENT, environment("CLIENT_SECRET", "s".repeat(1025)))).isEmpty();
+        assertThat(parseWithClient(OAUTH_CLIENT, environment("CLIENT_SECRET", "two words"))).isEmpty();
+    }
+
+    @Test
+    public void anEntrySkippedForABadSecret_logsTheVariableButNeverTheValue() throws Throwable {
+        var logged = LogCapture.during(() ->
+                assertThat(parseWithClient(OAUTH_CLIENT, environment("CLIENT_SECRET", CLIENT_SECRET + " and more"))).isEmpty());
+
+        assertThat(String.join("\n", logged)).contains("CLIENT_SECRET").doesNotContain(CLIENT_SECRET);
     }
 
     private static boolean usable(String url, String appId) {

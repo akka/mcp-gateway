@@ -1,5 +1,6 @@
 package io.akka.mcp.gateway.domain;
 
+import akka.javasdk.JsonSupport;
 import io.akka.mcp.gateway.domain.OAuthTokenConnection.Pending;
 import io.akka.mcp.gateway.domain.OAuthTokenConnection.Tokens;
 import org.junit.jupiter.api.Test;
@@ -25,6 +26,30 @@ public class OAuthTokenConnectionTest {
 
     private static Pending pending(String state, Instant expiresAt) {
         return new Pending(state, "verifier", "client-1", "https://auth.example.com/token", RESOURCE, expiresAt);
+    }
+
+    @Test
+    public void tokensAndASignInKeptBeforeTheClientAuthenticationExisted_areForAPublicClient() throws Exception {
+        var tokens = JsonSupport.getObjectMapper().readValue("""
+                {"accessToken":"a","refreshToken":"r","issuedAt":"2026-11-16T10:00:00Z","expiresAt":"2026-11-16T11:00:00Z",
+                 "clientId":"c","tokenEndpoint":"https://auth.example.com/token","resource":"https://mcp.example.com/mcp","retryNotBefore":null}""",
+                Tokens.class);
+        var pending = JsonSupport.getObjectMapper().readValue("""
+                {"state":"s","codeVerifier":"v","clientId":"c","tokenEndpoint":"https://auth.example.com/token",
+                 "resource":"https://mcp.example.com/mcp","expiresAt":"2026-11-16T10:10:00Z"}""", Pending.class);
+
+        assertThat(tokens.clientAuth()).isEqualTo(ClientAuth.NONE);
+        assertThat(pending.clientAuth()).isEqualTo(ClientAuth.NONE);
+    }
+
+    @Test
+    public void theClientAuthentication_staysWithTheTokensWhenTheyAreRenewedOrMarked() {
+        var tokens = Tokens.issued("access-1", Optional.of("refresh-1"), NOW, NOW.plusSeconds(3600), "client-1", "https://auth.example.com/token", RESOURCE,
+                ClientAuth.basic("CLIENT_SECRET"));
+
+        assertThat(tokens.renewedWith("access-2", Optional.of("refresh-2"), NOW, NOW.plusSeconds(3600)).clientAuth()).isEqualTo(ClientAuth.basic("CLIENT_SECRET"));
+        assertThat(tokens.markedExpiredAt(NOW).clientAuth()).isEqualTo(ClientAuth.basic("CLIENT_SECRET"));
+        assertThat(tokens.retryingNotBefore(NOW).clientAuth()).isEqualTo(ClientAuth.basic("CLIENT_SECRET"));
     }
 
     @Test

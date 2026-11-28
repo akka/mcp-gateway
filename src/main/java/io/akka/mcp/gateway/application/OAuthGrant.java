@@ -2,6 +2,7 @@ package io.akka.mcp.gateway.application;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.akka.mcp.gateway.domain.ClientAuth;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -51,10 +52,18 @@ public final class OAuthGrant {
 
     /** Only an answer that says the grant is gone counts as a refusal; anything else may pass, so it never disconnects anyone. */
     public static RefreshResult refresh(String tokenEndpoint, String clientId, String refreshToken, String resource) {
-        var form = "grant_type=refresh_token&refresh_token=" + encode(refreshToken) + "&client_id=" + encode(clientId) + "&resource=" + encode(resource);
-        var request = HttpRequest.newBuilder(URI.create(tokenEndpoint)).timeout(REQUEST_TIMEOUT)
-                .header("Content-Type", "application/x-www-form-urlencoded").header("Accept", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(form)).build();
+        return refresh(tokenEndpoint, clientId, refreshToken, resource, ClientAuth.NONE);
+    }
+
+    /** A client that needs its secret and has none to send is the operator's to mend, so the user is not disconnected for it. */
+    public static RefreshResult refresh(String tokenEndpoint, String clientId, String refreshToken, String resource, ClientAuth clientAuth) {
+        var form = "grant_type=refresh_token&refresh_token=" + encode(refreshToken) + "&resource=" + encode(resource);
+        var signed = ClientCredentials.sign(clientAuth, clientId, form);
+        if (signed.isEmpty()) return new TryLater();
+        var builder = HttpRequest.newBuilder(URI.create(tokenEndpoint)).timeout(REQUEST_TIMEOUT)
+                .header("Content-Type", "application/x-www-form-urlencoded").header("Accept", "application/json");
+        signed.get().authorization().ifPresent(value -> builder.header("Authorization", value));
+        var request = builder.POST(HttpRequest.BodyPublishers.ofString(signed.get().form())).build();
         var http = HttpClient.newBuilder().connectTimeout(REQUEST_TIMEOUT).build();
         try {
             var response = http.sendAsync(request, HttpResponse.BodyHandlers.ofInputStream()).thenApplyAsync(OAuthGrant::answerOf)
