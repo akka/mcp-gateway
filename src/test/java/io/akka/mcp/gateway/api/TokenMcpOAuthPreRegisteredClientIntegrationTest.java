@@ -168,9 +168,8 @@ public class TokenMcpOAuthPreRegisteredClientIntegrationTest extends TestKitSupp
     }
 
     @Test
-    public void signingIn_registersNothing_needsNoRegistrationEndpoint_sendsTheRegisteredClientId_andAuthenticatesTheCodeExchangeWithHttpBasic()
+    public void signingIn_registersNothingAlthoughTheServerOffersRegistration_sendsTheRegisteredClientId_andAuthenticatesTheCodeExchangeWithHttpBasic()
             throws Exception {
-        OAUTH.withoutARegistrationEndpoint();
         var user = signIn();
         var started = startConnecting(user);
 
@@ -187,6 +186,16 @@ public class TokenMcpOAuthPreRegisteredClientIntegrationTest extends TestKitSupp
                 assertThat(form).containsEntry("grant_type", "authorization_code").doesNotContainKeys("client_id", "client_secret"));
         assertThat(connected(user)).isTrue();
         assertThat(toolText(callTool(user, GET_ITEM))).isEqualTo("handled get_item");
+    }
+
+    @Test
+    public void aServerWithoutARegistrationEndpoint_canBeSignedInTo() throws Exception {
+        OAUTH.withoutARegistrationEndpoint();
+        var user = signIn();
+
+        assertThat(completeSignIn(user).status()).isEqualTo(302);
+
+        assertThat(connected(user)).isTrue();
     }
 
     @Test
