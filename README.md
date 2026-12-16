@@ -83,7 +83,7 @@ user at the "Google Workspace" card on the dashboard.
 - `GOOGLE_WORKSPACE_CLIENT_ID`
 - `GOOGLE_WORKSPACE_CLIENT_SECRET`
 - `GOOGLE_WORKSPACE_REDIRECT_URI`
-- `GOOGLE_WORKSPACE_OKTA_APP_ID` *(falls back to `GOOGLE_DRIVE_OKTA_APP_ID`, its former name, so an existing deployment keeps its app gate)*
+- `GOOGLE_WORKSPACE_OKTA_APP_ID` *(falls back to `GOOGLE_DRIVE_OKTA_APP_ID`)*
 
 Docs, Sheets and Slides use the `documents`, `spreadsheets` and `presentations` scopes, which reach every document,
 spreadsheet and presentation the user can edit, not only files the gateway created. With writes enabled for Google Workspace (see
@@ -97,8 +97,9 @@ calls until they disconnect and connect Google Workspace again; their other Goog
 the gateway has recorded the scopes of such a connection, at its next token refresh, the product is reported as not
 connected for that user.
 
-The former standalone Drive, Gmail and Calendar connectors have been removed, along with their tools and
-settings. A user who had connected one connects Google Workspace instead; the old stored connection is no longer used.
+Drive, Gmail and Calendar are only available through Google Workspace; there are no standalone connectors. Tokens
+stored by earlier standalone connections are not used and the gateway cannot clear them, so revoke them at Google
+(each user's Google account security settings, or the OAuth client in Google Cloud).
 
 **Slack** — channels and messages. Posts start with 🤖 so readers can tell an assistant wrote them, unless the user explicitly asks the assistant to leave it off. Channels shared outside the organisation (Slack Connect, or named `external-...`) are never posted to, with or without the marker: the assistant saves the text as a draft in the user's Slack for a person to review and send, and when the gateway cannot tell whether a channel is shared, nothing is posted.
 
