@@ -55,12 +55,12 @@ public class HowToMcpClientTest {
 
     @Test
     public void listTools_replacesHyphensWithUnderscoresInToolName() {
-        var stub = stubClient("google-drive", "Google Drive");
+        var stub = stubClient("google-workspace-docs", "Google Workspace Docs");
         var client = new HowToMcpClient(BASE_URL, SUPPORT_EMAIL, SUPPORT_SLACK, List.of(stub));
         var names = client.listTools("any-user").stream()
                 .map(e -> (String) e.toolSpec().get("name"))
                 .toList();
-        assertThat(names).contains("howto_connect_google_drive");
+        assertThat(names).contains("howto_connect_google_workspace_docs");
         assertThat(names).noneMatch(n -> n.contains("-"));
     }
 

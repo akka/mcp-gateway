@@ -71,62 +71,34 @@ Optional support-contact settings surface in the "request an integration" help t
 - `AKKA_SALESFORCE_MCP_URL` *(optional — our own MCP server complementing Salesforce with additional tools, e.g. downloading Opportunity attachments; reuses the Salesforce connection above)*
 - `AKKA_SALESFORCE_OKTA_APP_ID` *(optional — defaults to `SALESFORCE_OKTA_APP_ID`)*
 
-**Google Workspace** — Drive, Docs, Sheets, Gmail, and Calendar behind one OAuth grant.
+**Google Workspace** — Drive, Docs, Sheets, Slides, Gmail, and Calendar behind one OAuth grant.
 
-One OAuth client covers all five Google products, so files created via Drive are reachable
+One OAuth client covers all six Google products, so files created via Drive are reachable
 from Docs and vice-versa (the `drive.file` allowlist is keyed to the OAuth client-id — see
 [Google's Workspace MCP guide](https://developers.google.com/workspace/guides/configure-mcp-servers)).
-Configure a single OAuth application in Google Cloud with the union of Drive/Docs/Sheets/Gmail/Calendar
+Configure a single OAuth application in Google Cloud with the union of Drive/Docs/Sheets/Slides/Gmail/Calendar
 scopes, enable each product's MCP server in the Cloud project as that guide describes, and point every
 user at the "Google Workspace" card on the dashboard.
 
 - `GOOGLE_WORKSPACE_CLIENT_ID`
 - `GOOGLE_WORKSPACE_CLIENT_SECRET`
 - `GOOGLE_WORKSPACE_REDIRECT_URI`
-- `GOOGLE_WORKSPACE_OKTA_APP_ID` *(optional — defaults to `GOOGLE_DRIVE_OKTA_APP_ID`)*
-- `GOOGLE_WORKSPACE_DRIVE_MCP_URL` *(optional — defaults to `https://drivemcp.googleapis.com/mcp/v1`)*
-- `GOOGLE_WORKSPACE_DOCS_MCP_URL` *(optional — defaults to `https://docsmcp.googleapis.com/mcp/v1`)*
-- `GOOGLE_WORKSPACE_SHEETS_MCP_URL` *(optional — defaults to `https://sheetsmcp.googleapis.com/mcp/v1`)*
-- `GOOGLE_WORKSPACE_GMAIL_MCP_URL` *(optional — defaults to `https://gmailmcp.googleapis.com/mcp/v1`)*
-- `GOOGLE_WORKSPACE_CALENDAR_MCP_URL` *(optional — defaults to `https://calendarmcp.googleapis.com/mcp/v1`)*
+- `GOOGLE_WORKSPACE_OKTA_APP_ID` *(falls back to `GOOGLE_DRIVE_OKTA_APP_ID`, its former name, so an existing deployment keeps its app gate)*
 
-The deprecated Drive, Gmail, and Calendar connectors refuse new connections (`/connect` returns 409);
-existing connections keep working until disconnected. Google Workspace likewise refuses to connect
-while any of them is still connected, so each user ends up with a single Google connection.
-
-Docs and Sheets use the `documents` and `spreadsheets` scopes, which reach every document and spreadsheet
-the user can edit, not only files the gateway created. With writes enabled for Google Workspace (see
+Docs, Sheets and Slides use the `documents`, `spreadsheets` and `presentations` scopes, which reach every document,
+spreadsheet and presentation the user can edit, not only files the gateway created. With writes enabled for Google Workspace (see
 [Systems decide whether writes are possible](#systems-decide-whether-writes-are-possible)), a user in the
 writer group lets their assistant change any of them. Drive is narrower: it reads any file but writes only
 files the gateway created or the user opened with it.
 
-Sheets needs the `spreadsheets` scope, which Google Workspace connections made before Sheets support
-were not granted. Sheets tools are listed for those users, but Google refuses their calls until they
-disconnect and connect Google Workspace again; their other Google tools keep working meanwhile. Once the
-gateway has recorded the scopes of such a connection, at its next token refresh, Sheets is reported as not
+Sheets needs the `spreadsheets` scope and Slides the `presentations` scope, which Google Workspace connections made
+before that product was supported were not granted. Its tools are listed for those users, but Google refuses their
+calls until they disconnect and connect Google Workspace again; their other Google tools keep working meanwhile. Once
+the gateway has recorded the scopes of such a connection, at its next token refresh, the product is reported as not
 connected for that user.
 
-**Google Drive** *(deprecated — use Google Workspace)* — retained so existing operators keep
-working; new deployments should not set these.
-- `GOOGLE_DRIVE_MCP_URL`
-- `GOOGLE_DRIVE_CLIENT_ID`
-- `GOOGLE_DRIVE_CLIENT_SECRET`
-- `GOOGLE_DRIVE_REDIRECT_URI`
-- `GOOGLE_DRIVE_OKTA_APP_ID` — the shared Google app instance id (Drive, Gmail, Calendar all use it).
-
-**Gmail** *(deprecated — use Google Workspace)* — retained for existing operators.
-- `GMAIL_CLIENT_ID`
-- `GMAIL_CLIENT_SECRET`
-- `GMAIL_REDIRECT_URI`
-- `GMAIL_MCP_URL` *(optional — defaults to Google's hosted server)*
-- `GMAIL_OKTA_APP_ID` *(optional — defaults to `GOOGLE_DRIVE_OKTA_APP_ID`)*
-
-**Google Calendar** *(deprecated — use Google Workspace)* — retained for existing operators.
-- `GOOGLE_CALENDAR_CLIENT_ID`
-- `GOOGLE_CALENDAR_CLIENT_SECRET`
-- `GOOGLE_CALENDAR_REDIRECT_URI`
-- `GOOGLE_CALENDAR_MCP_URL` *(optional — defaults to Google's hosted server)*
-- `GOOGLE_CALENDAR_OKTA_APP_ID` *(optional — defaults to `GOOGLE_DRIVE_OKTA_APP_ID`)*
+The former standalone Drive, Gmail and Calendar connectors have been removed, along with their tools and
+settings. A user who had connected one connects Google Workspace instead; the old stored connection is no longer used.
 
 **Slack** — channels and messages. Posts start with 🤖 so readers can tell an assistant wrote them, unless the user explicitly asks the assistant to leave it off. Channels shared outside the organisation (Slack Connect, or named `external-...`) are never posted to, with or without the marker: the assistant saves the text as a draft in the user's Slack for a person to review and send, and when the gateway cannot tell whether a channel is shared, nothing is posted.
 
@@ -202,7 +174,7 @@ Every system is tied to an Okta application (a token connector to the one in its
 |---|---|
 | Zoho Desk | Zoho Desk |
 | Salesforce | Salesforce |
-| Google Workspace (Drive, Docs, Sheets, Gmail, Calendar) | a single shared Google application |
+| Google Workspace (Drive, Docs, Sheets, Slides, Gmail, Calendar) | a single shared Google application |
 | Slack | Slack |
 | HubSpot | HubSpot |
 | Reo | Reo |
@@ -214,7 +186,7 @@ An application counts as assigned when it is active and assigned to you, whether
 
 Application assignments are re-read on renewal too. If that check cannot complete, you keep the applications you had, so the tool list stays complete, but you hold no groups until a renewal succeeds, so every tool call is refused in the meantime.
 
-Being assigned the Google application enables the whole Google Workspace card at once — Drive, Docs, Sheets, Gmail, and Calendar cannot currently be granted separately.
+Being assigned the Google application enables the whole Google Workspace card at once — Drive, Docs, Sheets, Slides, Gmail, and Calendar cannot currently be granted separately.
 
 ### Systems decide whether writes are possible
 

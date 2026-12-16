@@ -57,7 +57,7 @@ public class WorkspaceSheetsMcpClient implements RemoteMcpClient {
                 # Google Sheets (via the Google Workspace connector)
 
                 Sheets is one of several products bundled under the single **Google Workspace** connector
-                (Drive, Docs, Sheets, Gmail, Calendar). A single OAuth grant covers all of them, so files
+                (Drive, Docs, Sheets, Slides, Gmail, Calendar). A single OAuth grant covers all of them, so files
                 created in one product are reachable from the others.
 
                 ## To connect
