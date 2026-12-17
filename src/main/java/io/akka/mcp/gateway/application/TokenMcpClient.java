@@ -15,6 +15,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -381,12 +382,19 @@ public class TokenMcpClient implements RemoteMcpClient {
         return toolName.startsWith(config.toolPrefix()) ? toolName.substring(config.toolPrefix().length()) : toolName;
     }
 
+    private Map<String, String> requestHeaders(String token) {
+        var headers = new LinkedHashMap<String, String>();
+        headers.put("Authorization", "Bearer " + token);
+        config.extraHeader().ifPresent(extra -> headers.put(extra.name(), extra.value()));
+        return headers;
+    }
+
     private McpClient buildClient(String token) {
         if (!isAvailable()) throw new IllegalStateException(config.name() + " is not set up");
         var transport = AkkaHttpMcpTransport.builder()
                 .httpClientProvider(httpClientProvider)
                 .url(config.mcpUrl())
-                .customHeaders(Map.of("Authorization", "Bearer " + token))
+                .customHeaders(requestHeaders(token))
                 .timeout(TRANSPORT_TIMEOUT)
                 .build();
         return new DefaultMcpClient.Builder()

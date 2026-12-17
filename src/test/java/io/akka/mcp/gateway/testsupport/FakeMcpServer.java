@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
@@ -42,6 +43,13 @@ public final class FakeMcpServer implements AutoCloseable {
 
     public record ReceivedCall(String tool, String authorization, String token) {}
 
+    /** One HTTP request as it arrived, to any path this server answers: the path and the headers. */
+    public record ReceivedRequest(String path, Map<String, String> headers) {
+        public String header(String name) {
+            return headers.get(name);
+        }
+    }
+
     private static final ObjectMapper MAPPER = new ObjectMapper();
     /** A tool whose call comes back as a tool-level error, and the text it carries. */
     public static final String ERROR_RESULT_TOOL = "tool_answering_with_an_error";
@@ -62,6 +70,7 @@ public final class FakeMcpServer implements AutoCloseable {
     private final HttpServer server;
     private final ExecutorService executor = Executors.newCachedThreadPool();
     private final List<ReceivedCall> calls = new CopyOnWriteArrayList<>();
+    private final List<ReceivedRequest> received = new CopyOnWriteArrayList<>();
     private volatile List<AdvertisedTool> tools = List.of();
     private final AtomicInteger requests = new AtomicInteger();
     private volatile Predicate<String> authorizationAccepted = header -> true;
@@ -79,7 +88,10 @@ public final class FakeMcpServer implements AutoCloseable {
         try {
             var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
             var fake = new FakeMcpServer(server);
-            server.createContext("/mcp", fake::handle);
+            server.createContext("/mcp", exchange -> {
+                fake.record(exchange);
+                fake.handle(exchange);
+            });
             server.setExecutor(fake.executor);
             server.start();
             return fake;
@@ -139,7 +151,10 @@ public final class FakeMcpServer implements AutoCloseable {
 
     /** Answers requests for this path itself, for a fake that needs more than the MCP endpoint, such as an OAuth server. */
     public FakeMcpServer serving(String path, HttpHandler handler) {
-        server.createContext(path, handler);
+        server.createContext(path, exchange -> {
+            record(exchange);
+            handler.handle(exchange);
+        });
         return this;
     }
 
@@ -162,14 +177,26 @@ public final class FakeMcpServer implements AutoCloseable {
         return calls.stream().filter(c -> c.tool().equals(tool)).toList();
     }
 
+    /** Every HTTP request received so far, in order, with the path it asked for and its headers. */
+    public List<ReceivedRequest> receivedRequests() {
+        return List.copyOf(received);
+    }
+
     public void forgetCalls() {
         calls.clear();
+        received.clear();
     }
 
     @Override
     public void close() {
         server.stop(0);
         executor.shutdownNow();
+    }
+
+    private void record(HttpExchange exchange) {
+        var headers = new TreeMap<String, String>(String.CASE_INSENSITIVE_ORDER);
+        exchange.getRequestHeaders().forEach((name, values) -> headers.put(name, values.get(0)));
+        received.add(new ReceivedRequest(exchange.getRequestURI().getPath(), headers));
     }
 
     private void handle(HttpExchange exchange) throws IOException {

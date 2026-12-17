@@ -76,6 +76,9 @@
                 <artifactId>maven-failsafe-plugin</artifactId>
                 <configuration>
                     <excludedEnvironmentVariables>${test.excludedEnvironmentVariables}</excludedEnvironmentVariables>
+                    <environmentVariables>
+                        <GATEWAY_TEST_EXTRA_HEADER_VALUE>extra-header-test-value-0123456789</GATEWAY_TEST_EXTRA_HEADER_VALUE>
+                    </environmentVariables>
                 </configuration>
             </plugin>
         </plugins>
