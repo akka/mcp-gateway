@@ -5,17 +5,14 @@ import akka.javasdk.annotations.http.HttpEndpoint;
 import akka.javasdk.client.ComponentClient;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.typesafe.config.Config;
-import io.akka.mcp.gateway.application.GmailConnectionEntity;
-import io.akka.mcp.gateway.application.GoogleCalendarConnectionEntity;
-import io.akka.mcp.gateway.application.GoogleDriveConnectionEntity;
 import io.akka.mcp.gateway.application.GoogleWorkspaceConnectionEntity;
 import io.akka.mcp.gateway.application.McpClients;
 import io.akka.mcp.gateway.application.RemoteMcpClient;
 import io.akka.mcp.gateway.application.WorkspaceDocsMcpClient;
 import io.akka.mcp.gateway.application.WorkspaceSheetsMcpClient;
+import io.akka.mcp.gateway.application.WorkspaceSlidesMcpClient;
 import io.akka.mcp.gateway.domain.GoogleWorkspaceConnection;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
@@ -26,7 +23,7 @@ public class GoogleWorkspaceOAuthEndpoint extends AbstractStaticOAuthEndpoint {
     private static final String GOOGLE_AUTH_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth";
     private static final String GOOGLE_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token";
 
-    // Union of scopes for Drive, Docs, Sheets, Gmail, Calendar, granted together under one client-id so a file
+    // Union of scopes for Drive, Docs, Sheets, Slides, Gmail, Calendar, granted together under one client-id so a file
     // touched by one product's MCP is reachable from the others (drive.file is per-client-id, not per-server).
     // Taken from the per-server lists in https://developers.google.com/workspace/guides/configure-mcp-servers,
     // leaving out full `drive`, `https://mail.google.com/` (permanent delete) and full `calendar`
@@ -37,9 +34,10 @@ public class GoogleWorkspaceOAuthEndpoint extends AbstractStaticOAuthEndpoint {
             // Drive: read any file, write only files the app created or the user opened with it
             "https://www.googleapis.com/auth/drive.readonly",
             "https://www.googleapis.com/auth/drive.file",
-            // Docs and Sheets: read and write every document and spreadsheet the user can edit
+            // Docs, Sheets and Slides: read and write every document, spreadsheet and presentation the user can edit
             "https://www.googleapis.com/auth/documents",
             WorkspaceSheetsMcpClient.REQUIRED_SCOPE,
+            WorkspaceSlidesMcpClient.REQUIRED_SCOPE,
             // Gmail: search/read and drafts. No gmail.modify, so applying/removing labels is deliberately
             // unsupported. Note gmail.compose also permits sending mail.
             "https://www.googleapis.com/auth/gmail.readonly",
@@ -119,26 +117,6 @@ public class GoogleWorkspaceOAuthEndpoint extends AbstractStaticOAuthEndpoint {
     }
 
     @Override protected String getProviderLabel() { return "Google Workspace"; }
-
-    static String deprecatedConnectorMessage(String label) {
-        return label + " is deprecated and can no longer be connected. Use Google Workspace instead.";
-    }
-
-    // Workspace replaces the individual Drive/Gmail/Calendar connectors; refuse to stack a Workspace grant
-    // on top of one of them so each user ends up with a single Google connection.
-    @Override
-    protected Optional<String> connectBlockedReason(String email) {
-        var stillConnected = new ArrayList<String>();
-        if (componentClient.forKeyValueEntity(email).method(GoogleDriveConnectionEntity::getStatus).invoke().isConnected())
-            stillConnected.add("Google Drive");
-        if (componentClient.forKeyValueEntity(email).method(GmailConnectionEntity::getStatus).invoke().isConnected())
-            stillConnected.add("Gmail");
-        if (componentClient.forKeyValueEntity(email).method(GoogleCalendarConnectionEntity::getStatus).invoke().isConnected())
-            stillConnected.add("Google Calendar");
-        if (stillConnected.isEmpty()) return Optional.empty();
-        return Optional.of("Disconnect " + String.join(", ", stillConnected)
-                + " before connecting Google Workspace — it replaces the individual Google connectors.");
-    }
 
     // /test uses this — Docs is a representative sanity check for the shared connection.
     @Override

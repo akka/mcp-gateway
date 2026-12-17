@@ -107,6 +107,7 @@ public class McpClientsTest {
                 WorkspaceDriveMcpClient.MCP_ID,
                 WorkspaceDocsMcpClient.MCP_ID,
                 WorkspaceSheetsMcpClient.MCP_ID,
+                WorkspaceSlidesMcpClient.MCP_ID,
                 WorkspaceGmailMcpClient.MCP_ID,
                 WorkspaceCalendarMcpClient.MCP_ID);
         assertThat(serviceIds).containsAll(workspaceIds);

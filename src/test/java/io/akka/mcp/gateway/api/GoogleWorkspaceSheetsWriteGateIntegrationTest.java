@@ -48,6 +48,7 @@ public class GoogleWorkspaceSheetsWriteGateIntegrationTest extends TestKitSuppor
                 google-workspace.drive.mcp-url = ""
                 google-workspace.docs.mcp-url = ""
                 google-workspace.sheets.mcp-url = "%s"
+                google-workspace.slides.mcp-url = ""
                 google-workspace.gmail.mcp-url = ""
                 google-workspace.calendar.mcp-url = ""
                 okta.groups.reader = "%s"

@@ -85,6 +85,7 @@ public class GoogleWorkspaceSheetsIntegrationTest extends TestKitSupport {
                 google-workspace.drive.mcp-url = "%1$s"
                 google-workspace.docs.mcp-url = "%1$s"
                 google-workspace.sheets.mcp-url = "%1$s"
+                google-workspace.slides.mcp-url = "%1$s"
                 google-workspace.gmail.mcp-url = "%1$s"
                 google-workspace.calendar.mcp-url = "%1$s"
                 okta.groups.reader = "%2$s"

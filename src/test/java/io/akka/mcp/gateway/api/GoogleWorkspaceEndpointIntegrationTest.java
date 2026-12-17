@@ -2,7 +2,6 @@ package io.akka.mcp.gateway.api;
 
 import akka.javasdk.JsonSupport;
 import akka.javasdk.testkit.TestKitSupport;
-import io.akka.mcp.gateway.application.GoogleDriveConnectionEntity;
 import io.akka.mcp.gateway.application.McpAccessTokenEntity;
 import io.akka.mcp.gateway.application.McpRegistryEntity;
 import io.akka.mcp.gateway.application.UserSessionEntity;
@@ -52,36 +51,12 @@ public class GoogleWorkspaceEndpointIntegrationTest extends TestKitSupport {
         return ex.getMessage();
     }
 
-    /** The dashboard greys out Connect on the deprecated cards; the backend must refuse too. */
     @Test
-    public void deprecatedGoogleConnectors_refuseNewConnections() {
-        var token = createSession("deprecated-connect@lightbend.com", List.of());
-        for (var path : List.of("/googledrive/oauth/connect", "/gmail/oauth/connect", "/google-calendar/oauth/connect")) {
-            assertThat(connectErrorFor(path, token)).as(path).contains("409").contains("deprecated");
-        }
-    }
-
-    @Test
-    public void workspaceConnect_whileDeprecatedConnectorConnected_isRefused() {
-        var email = "stacked-connect@lightbend.com";
-        componentClient.forKeyValueEntity(email).method(GoogleDriveConnectionEntity::initiatePkceOAuth)
-                .invoke(new GoogleDriveConnectionEntity.InitiateCommand("s", "v", "client-id", "https://token.example.com"));
-        componentClient.forKeyValueEntity(email).method(GoogleDriveConnectionEntity::storeToken)
-                .invoke(new GoogleDriveConnectionEntity.StoreTokenCommand(
-                        "drive-access", "drive-refresh", Instant.now().plusSeconds(3600), "s"));
-
-        var message = connectErrorFor("/googleworkspace/oauth/connect", createSession(email, List.of()));
-
-        assertThat(message).contains("409").contains("Disconnect Google Drive");
-    }
-
-    @Test
-    public void workspaceConnect_withoutDeprecatedConnectors_isNotBlocked() {
-        // No client-id configured in tests, so connect proceeds past the lockout and fails on config.
+    public void workspaceConnect_withoutClientId_reportsMissingConfiguration() {
         var message = connectErrorFor("/googleworkspace/oauth/connect",
                 createSession("fresh-connect@lightbend.com", List.of()));
 
-        assertThat(message).doesNotContain("409").contains("client ID is not configured");
+        assertThat(message).contains("client ID is not configured");
     }
 
     @Test
