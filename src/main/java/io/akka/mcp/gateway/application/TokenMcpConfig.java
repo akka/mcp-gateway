@@ -28,11 +28,6 @@ public record TokenMcpConfig(String id, String name, String toolPrefix, String m
                              boolean recordToolContent, Optional<String> connectHint, AuthMode auth,
                              Optional<ExtraHeader> extraHeader) {
 
-    public TokenMcpConfig(String id, String name, String toolPrefix, String mcpUrl, String oktaAppId,
-                          boolean recordToolContent, Optional<String> connectHint, AuthMode auth) {
-        this(id, name, toolPrefix, mcpUrl, oktaAppId, recordToolContent, connectHint, auth, Optional.empty());
-    }
-
     /** A header sent with every request to the server. Its value comes from the environment and is never printed. */
     public record ExtraHeader(String name, String value) {
         @Override
@@ -70,6 +65,7 @@ public record TokenMcpConfig(String id, String name, String toolPrefix, String m
             "id", "name", "tool-prefix", "mcp-url", "okta-app-id", "record-tool-content", "connect-hint", "auth", "extra-header");
     private static final Set<String> EXTRA_HEADER_KEYS = Set.of("name", "value-env");
     private static final Pattern HEADER_NAME = Pattern.compile("[Xx]-[A-Za-z0-9-]{1,62}");
+    private static final Set<String> MODELED_HEADER_NAMES = Set.of("x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-real-ip");
     private static final Pattern ENV_NAME = Pattern.compile("[A-Z][A-Z0-9_]{0,63}");
     private static final Pattern HEADER_VALUE = Pattern.compile("[\\x21-\\x7E]{1,512}");
     private static final Map<String, List<TokenMcpConfig>> PARSED = new ConcurrentHashMap<>();
@@ -89,7 +85,11 @@ public record TokenMcpConfig(String id, String name, String toolPrefix, String m
 
     /** Usable only with an Okta application to gate it and a URL that does not send tokens in the clear. */
     public boolean isUsable() {
-        return !oktaAppId.isBlank() && hasSecureEndpoint();
+        return isUsable(mcpUrl, oktaAppId);
+    }
+
+    private static boolean isUsable(String mcpUrl, String oktaAppId) {
+        return !oktaAppId.isBlank() && hasSecureEndpoint(mcpUrl);
     }
 
     public boolean usesOAuth() {
@@ -101,7 +101,7 @@ public record TokenMcpConfig(String id, String name, String toolPrefix, String m
         return mcpUrl.startsWith("http://");
     }
 
-    private boolean hasSecureEndpoint() {
+    private static boolean hasSecureEndpoint(String mcpUrl) {
         if (mcpUrl.isBlank()) return false;
         try {
             var uri = URI.create(mcpUrl);
@@ -197,28 +197,35 @@ public record TokenMcpConfig(String id, String name, String toolPrefix, String m
         }
         var auth = node.has("auth") ? text(node, "auth").flatMap(AuthMode::fromSetting) : Optional.of(AuthMode.TOKEN);
         if (auth.isEmpty()) return new Invalid("auth must be \"token\" or \"oauth\"");
-        return switch (parseExtraHeader(node, environment)) {
+        var url = normalized(mcpUrl.get().strip());
+        var appId = oktaAppId.get().strip();
+        return switch (parseExtraHeader(node, environment, isUsable(url, appId))) {
             case Invalid invalid -> invalid;
-            case HeaderOrNone extra -> new Valid(new TokenMcpConfig(id.get(), name.get(), prefix.get(), normalized(mcpUrl.get().strip()),
-                    oktaAppId.get().strip(), node.path("record-tool-content").asBoolean(false), hint, auth.get(), extra.header()));
+            case HeaderOrNone extra -> new Valid(new TokenMcpConfig(id.get(), name.get(), prefix.get(), url,
+                    appId, node.path("record-tool-content").asBoolean(false), hint, auth.get(), extra.header()));
         };
     }
 
     /** The value is read from the environment variable the entry names, so it never appears in {@code token-mcps} or in a problem. */
-    private static ParsedHeader parseExtraHeader(JsonNode node, Function<String, String> environment) {
+    private static ParsedHeader parseExtraHeader(JsonNode node, Function<String, String> environment, boolean connectorIsUsable) {
         if (!node.has("extra-header")) return new HeaderOrNone(Optional.empty());
         var setting = node.get("extra-header");
-        if (!setting.isObject() || setting.properties().stream().anyMatch(entry -> !EXTRA_HEADER_KEYS.contains(entry.getKey()))) {
-            return new Invalid("extra-header must be an object with only name and value-env");
+        if (!setting.isObject()) return new Invalid("extra-header must be an object with name and value-env");
+        var unknown = setting.properties().stream().map(Map.Entry::getKey).filter(key -> !EXTRA_HEADER_KEYS.contains(key)).findFirst();
+        if (unknown.isPresent()) {
+            return new Invalid("extra-header has an unknown setting " + shortened(unknown.get()) + ", only name and value-env are allowed");
         }
-        var name = text(setting, "name").filter(HEADER_NAME.asMatchPredicate());
+        var name = text(setting, "name").filter(HEADER_NAME.asMatchPredicate())
+                .filter(candidate -> !MODELED_HEADER_NAMES.contains(candidate.toLowerCase()));
         if (name.isEmpty()) {
-            return new Invalid("extra-header name must be a custom header: X- followed by letters, digits and hyphens, up to 64 characters");
+            return new Invalid("extra-header name must be a custom header: X- followed by letters, digits and hyphens, up to 64 characters,"
+                    + " and not X-Forwarded-For, X-Forwarded-Host, X-Forwarded-Proto or X-Real-Ip");
         }
         var variable = text(setting, "value-env").filter(ENV_NAME.asMatchPredicate());
         if (variable.isEmpty()) {
             return new Invalid("extra-header value-env must be the name of an environment variable: capital letters, digits and underscores");
         }
+        if (!connectorIsUsable) return new HeaderOrNone(Optional.empty());
         var value = Optional.ofNullable(environment.apply(variable.get())).map(String::strip).filter(found -> !found.isEmpty());
         if (value.isEmpty()) return new Invalid("extra-header value-env " + variable.get() + " is not set or is empty");
         if (!HEADER_VALUE.matcher(value.get()).matches()) {

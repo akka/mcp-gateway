@@ -2,6 +2,7 @@ package io.akka.mcp.gateway.api;
 
 import akka.javasdk.testkit.TestKit;
 import akka.javasdk.testkit.TestKitSupport;
+import io.akka.mcp.gateway.application.TokenConnectionEntity;
 import io.akka.mcp.gateway.domain.UserSession;
 import io.akka.mcp.gateway.testsupport.FakeMcpServer;
 import io.akka.mcp.gateway.testsupport.FakeMcpServer.AdvertisedTool;
@@ -28,15 +29,18 @@ public class TokenMcpExtraHeaderIntegrationTest extends TestKitSupport {
     private static final String GATEWAY_ORIGIN = "http://localhost:9000";
     private static final String WITH_APP = "with-header-app-under-test";
     private static final String WITHOUT_APP = "without-header-app-under-test";
+    private static final String FRESH_APP = "fresh-header-app-under-test";
     private static final String HEADER = TokenMcpFixtures.EXTRA_HEADER_NAME;
     private static final String VALUE = TokenMcpFixtures.EXTRA_HEADER_VALUE;
     private static final FakeMcpServer WITH = FakeMcpServer.start().advertising(new AdvertisedTool("get_item", true));
+    private static final FakeMcpServer FRESH = FakeMcpServer.start().advertising(new AdvertisedTool("get_item", true));
     private static final FakeMcpServer WITHOUT = FakeMcpServer.start().advertising(new AdvertisedTool("get_item", true));
 
     @AfterAll
     public static void stopUpstreams() {
         WITH.close();
         WITHOUT.close();
+        FRESH.close();
     }
 
     private static String entry(String id, String name, String prefix, FakeMcpServer upstream, String appId) {
@@ -48,7 +52,8 @@ public class TokenMcpExtraHeaderIntegrationTest extends TestKitSupport {
     @Override
     protected TestKit.Settings testKitSettings() {
         var entries = "[" + TokenMcpFixtures.withSetting(entry("with-header", "With Header", "With_", WITH, WITH_APP), TokenMcpFixtures.EXTRA_HEADER_SETTING)
-                + "," + entry("without-header", "Without Header", "Without_", WITHOUT, WITHOUT_APP) + "]";
+                + "," + entry("without-header", "Without Header", "Without_", WITHOUT, WITHOUT_APP)
+                + "," + TokenMcpFixtures.withSetting(entry("fresh-header", "Fresh Header", "Fresh_", FRESH, FRESH_APP), TokenMcpFixtures.EXTRA_HEADER_SETTING) + "]";
         return TestKit.Settings.DEFAULT.withAdditionalConfig("""
                 token-mcps = \"\"\"%s\"\"\"
                 mcp.base-url = "%s"
@@ -58,7 +63,7 @@ public class TokenMcpExtraHeaderIntegrationTest extends TestKitSupport {
 
     @BeforeEach
     public void freshUpstreamsAndReadOnlyPolicy() {
-        for (var upstream : List.of(WITH, WITHOUT)) {
+        for (var upstream : List.of(WITH, WITHOUT, FRESH)) {
             upstream.forgetCalls();
             upstream.respondingNormally();
             upstream.refusingEveryToken();
@@ -69,7 +74,8 @@ public class TokenMcpExtraHeaderIntegrationTest extends TestKitSupport {
     private record SignedIn(String email, String browserSession, String mcpToken) {}
 
     private SignedIn signIn() {
-        var apps = List.of(new UserSession.App(WITH_APP, "With Header"), new UserSession.App(WITHOUT_APP, "Without Header"));
+        var apps = List.of(new UserSession.App(WITH_APP, "With Header"), new UserSession.App(WITHOUT_APP, "Without Header"),
+                new UserSession.App(FRESH_APP, "Fresh Header"));
         var email = "extra-header-" + UUID.randomUUID() + "@lightbend.com";
         return new SignedIn(email, GatewayFixtures.browserSession(componentClient, email, List.of(), apps),
                 GatewayFixtures.mcpToken(componentClient, email, List.of(TokenMcpIntegrationTest.READER_GROUP), apps));
@@ -118,6 +124,43 @@ public class TokenMcpExtraHeaderIntegrationTest extends TestKitSupport {
         callTool(user, "With_get_item");
 
         assertThat(WITH.receivedRequests()).isNotEmpty().allSatisfy(request -> {
+            assertThat(request.header(HEADER)).isEqualTo(VALUE);
+            assertThat(request.header("Authorization")).isEqualTo("Bearer " + token);
+        });
+    }
+
+    @Test
+    public void testingTheConnection_sendsTheHeader() {
+        var token = "upstreamtoken-" + UUID.randomUUID();
+        WITH.acceptingOnlyBearer(token);
+        var user = signIn();
+        connect(user, "with-header", token);
+        WITH.forgetCalls();
+
+        var response = httpClient.POST("/token-mcp/with-header/test")
+                .addHeader("Cookie", "SESSION=" + user.browserSession())
+                .addHeader("Origin", GATEWAY_ORIGIN)
+                .invoke();
+
+        assertThat(response.status().intValue()).isEqualTo(200);
+        assertThat(WITH.receivedRequests()).isNotEmpty().allSatisfy(request -> {
+            assertThat(request.header(HEADER)).isEqualTo(VALUE);
+            assertThat(request.header("Authorization")).isEqualTo("Bearer " + token);
+        });
+    }
+
+    @Test
+    public void listingToolsWhileConnectedWithNothingCached_sendsTheHeader() {
+        var token = "upstreamtoken-" + UUID.randomUUID();
+        FRESH.acceptingOnlyBearer(token);
+        var user = signIn();
+        componentClient.forKeyValueEntity(TokenConnectionEntity.keyFor("fresh-header", user.email()))
+                .method(TokenConnectionEntity::connect).invoke(token);
+
+        var listing = rpc(user, Map.of("jsonrpc", "2.0", "id", 1, "method", "tools/list"));
+
+        assertThat(listing).contains("Fresh_get_item");
+        assertThat(FRESH.receivedRequests()).isNotEmpty().allSatisfy(request -> {
             assertThat(request.header(HEADER)).isEqualTo(VALUE);
             assertThat(request.header("Authorization")).isEqualTo("Bearer " + token);
         });

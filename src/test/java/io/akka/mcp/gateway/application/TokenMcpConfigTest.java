@@ -261,6 +261,14 @@ public class TokenMcpConfigTest {
     }
 
     @Test
+    public void aNameAkkaHttpModels_skipsTheEntryInAnyCase() {
+        for (var name : List.of("X-Forwarded-For", "x-forwarded-host", "X-FORWARDED-PROTO", "X-Real-Ip", "x-real-IP")) {
+            var setting = "\"extra-header\":{\"name\":\"" + name + "\",\"value-env\":\"CLIENT_CREDENTIAL\"}";
+            assertThat(parseWithExtraHeader(setting, environment("CLIENT_CREDENTIAL", SECRET_VALUE))).as(name).isEmpty();
+        }
+    }
+
+    @Test
     public void aMalformedExtraHeaderSetting_skipsTheEntry() {
         var environment = environment("CLIENT_CREDENTIAL", SECRET_VALUE);
 
@@ -281,6 +289,29 @@ public class TokenMcpConfigTest {
     }
 
     @Test
+    public void aConnectorThatIsOff_staysOffWithoutItsVariable_andStillReservesItsNames() throws Throwable {
+        var off = entry(EXTRA_HEADER).replace("\"okta-app-id\":\"app-1\"", "\"okta-app-id\":\"\"");
+        var later = VALID.replace("billing.example.com", "other.example.com");
+
+        var logged = LogCapture.during(() -> {
+            var parsed = TokenMcpConfig.parse("[" + off + "," + later + "]", name -> null);
+
+            assertThat(parsed).singleElement().satisfies(c -> assertThat(c.isUsable()).isFalse());
+        });
+
+        assertThat(String.join("\n", logged)).contains("is skipped").contains("already used").doesNotContain("is not set or is empty");
+    }
+
+    @Test
+    public void aBadExtraHeaderSetting_namesTheUnknownKey() throws Throwable {
+        var logged = LogCapture.during(() ->
+                assertThat(parseWithExtraHeader("\"extra-header\":{\"name\":\"X-Client-Credential\",\"value_env\":\"CLIENT_CREDENTIAL\"}",
+                        environment("CLIENT_CREDENTIAL", SECRET_VALUE))).isEmpty());
+
+        assertThat(String.join("\n", logged)).contains("value_env");
+    }
+
+    @Test
     public void aValueOverTheLimitOrWithUnsafeCharacters_skipsTheEntry() {
         assertThat(parseWithExtraHeader(EXTRA_HEADER, environment("CLIENT_CREDENTIAL", "v".repeat(512)))).hasSize(1);
         assertThat(parseWithExtraHeader(EXTRA_HEADER, environment("CLIENT_CREDENTIAL", "v".repeat(513)))).isEmpty();
@@ -296,7 +327,7 @@ public class TokenMcpConfigTest {
     }
 
     private static boolean usable(String url, String appId) {
-        return new TokenMcpConfig("billing", "Billing", "Billing_", url, appId, false, Optional.empty(), TokenMcpConfig.AuthMode.TOKEN).isUsable();
+        return new TokenMcpConfig("billing", "Billing", "Billing_", url, appId, false, Optional.empty(), TokenMcpConfig.AuthMode.TOKEN, Optional.empty()).isUsable();
     }
 
     @Test
