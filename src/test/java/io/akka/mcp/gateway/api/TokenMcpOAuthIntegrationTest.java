@@ -294,6 +294,17 @@ public class TokenMcpOAuthIntegrationTest extends TestKitSupport {
     }
 
     @Test
+    public void aServerWithoutARegistrationEndpoint_cannotBeSignedInToWithoutAClientTheOperatorRegistered() {
+        OAUTH.withoutARegistrationEndpoint();
+
+        var started = startConnecting(signIn());
+
+        assertThat(started.status()).isEqualTo(502);
+        assertThat(started.location()).isEmpty();
+        assertThat(OAUTH.registrations()).isEmpty();
+    }
+
+    @Test
     public void completingTheSignIn_connectsTheUser_andCallsForwardTheIssuedAccessToken() throws Exception {
         var user = signIn();
 

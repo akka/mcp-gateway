@@ -2,6 +2,8 @@ package io.akka.mcp.gateway.application;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -41,6 +43,7 @@ public final class OAuthGrant {
 
     public record TryLater() implements RefreshResult {}
 
+    private static final Logger log = LoggerFactory.getLogger(OAuthGrant.class);
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(5);
     private static final int MAX_RESPONSE_BYTES = 64 * 1024;
     private static final Duration DEFAULT_LIFETIME = Duration.ofHours(1);
@@ -49,12 +52,22 @@ public final class OAuthGrant {
 
     private OAuthGrant() {}
 
-    /** Only an answer that says the grant is gone counts as a refusal; anything else may pass, so it never disconnects anyone. */
-    public static RefreshResult refresh(String tokenEndpoint, String clientId, String refreshToken, String resource) {
-        var form = "grant_type=refresh_token&refresh_token=" + encode(refreshToken) + "&client_id=" + encode(clientId) + "&resource=" + encode(resource);
-        var request = HttpRequest.newBuilder(URI.create(tokenEndpoint)).timeout(REQUEST_TIMEOUT)
-                .header("Content-Type", "application/x-www-form-urlencoded").header("Accept", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(form)).build();
+    /**
+     * Only an answer that says the grant is gone counts as a refusal; anything else may pass, so it never disconnects anyone.
+     * A client the operator registered, whose secret is in {@code clientSecretEnv}, is refused for its own credentials when the
+     * variable was mistyped or the secret rotated, which is the operator's to mend and says nothing about the user's grant.
+     */
+    public static RefreshResult refresh(String tokenEndpoint, String clientId, String refreshToken, String resource, Optional<String> clientSecretEnv) {
+        var form = "grant_type=refresh_token&refresh_token=" + encode(refreshToken) + "&resource=" + encode(resource);
+        var signed = ClientCredentials.sign(clientSecretEnv, clientId, form);
+        if (signed.isEmpty()) {
+            log.warn("The client secret variable {} holds no value, so the sign-in cannot be renewed", clientSecretEnv.orElseThrow());
+            return new TryLater();
+        }
+        var builder = HttpRequest.newBuilder(URI.create(tokenEndpoint)).timeout(REQUEST_TIMEOUT)
+                .header("Content-Type", "application/x-www-form-urlencoded").header("Accept", "application/json");
+        signed.get().authorization().ifPresent(value -> builder.header("Authorization", value));
+        var request = builder.POST(HttpRequest.BodyPublishers.ofString(signed.get().form())).build();
         var http = HttpClient.newBuilder().connectTimeout(REQUEST_TIMEOUT).build();
         try {
             var response = http.sendAsync(request, HttpResponse.BodyHandlers.ofInputStream()).thenApplyAsync(OAuthGrant::answerOf)
@@ -64,7 +77,7 @@ public final class OAuthGrant {
             }
             return switch (errorCode(response.status(), response.body()).orElse("")) {
                 case "invalid_grant" -> new GrantGone(false);
-                case "invalid_client" -> new GrantGone(true);
+                case "invalid_client" -> clientSecretEnv.isPresent() ? clientRefused(clientSecretEnv.get()) : new GrantGone(true);
                 default -> new TryLater();
             };
         } catch (InterruptedException e) {
@@ -75,6 +88,11 @@ public final class OAuthGrant {
         } finally {
             http.shutdownNow();
         }
+    }
+
+    private static RefreshResult clientRefused(String clientSecretEnv) {
+        log.warn("The authorization server refused the client credentials in {}, so the sign-in cannot be renewed", clientSecretEnv);
+        return new TryLater();
     }
 
     /** The OAuth error code in a 400 or 401 answer, empty for any other answer. */

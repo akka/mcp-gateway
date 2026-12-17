@@ -32,8 +32,9 @@ import java.util.stream.StreamSupport;
 
 /**
  * The OAuth sign-in one MCP server offers (RFC 9728 discovery, RFC 8414 metadata, RFC 7591 dynamic client
- * registration, PKCE, RFC 8707 resource). Every address it advertises must be https, or loopback http when the
- * connector itself is loopback http. A failure carries no text the server sent, so nothing it said can reach a user or a log.
+ * registration or a client the operator registered, PKCE, RFC 8707 resource). Every address it advertises must be https,
+ * or loopback http when the connector itself is loopback http. A failure carries no text the server sent, so nothing it
+ * said can reach a user or a log.
  */
 public class McpOAuthFlow {
 
@@ -57,6 +58,8 @@ public class McpOAuthFlow {
 
     private record Answer(int status, Optional<String> wwwAuthenticate, String body) {}
 
+    private record Discovered(String authorizationEndpoint, String tokenEndpoint, String scope, JsonNode serverMetadata) {}
+
     private static final Duration TIMEOUT = Duration.ofSeconds(5);
     private static final Pattern RESOURCE_METADATA = Pattern.compile("resource_metadata=(?:\"([^\"]+)\"|([^\\s,]+))");
     private static final String PROTECTED_RESOURCE_WELL_KNOWN = "/.well-known/oauth-protected-resource";
@@ -72,12 +75,25 @@ public class McpOAuthFlow {
     private final HttpClientProvider httpClientProvider;
     private final String mcpEndpointUrl;
     private final boolean loopbackHttpAllowed;
+    private final Optional<TokenMcpConfig.OAuthClient> preRegisteredClient;
 
     /** {@code loopbackHttpAllowed} is for a connector that is itself on loopback http, which only tests and local runs use. */
-    public McpOAuthFlow(HttpClientProvider httpClientProvider, String mcpEndpointUrl, boolean loopbackHttpAllowed) {
+    public McpOAuthFlow(HttpClientProvider httpClientProvider, String mcpEndpointUrl, boolean loopbackHttpAllowed,
+                        Optional<TokenMcpConfig.OAuthClient> preRegisteredClient) {
         this.httpClientProvider = httpClientProvider;
         this.mcpEndpointUrl = mcpEndpointUrl;
         this.loopbackHttpAllowed = loopbackHttpAllowed;
+        this.preRegisteredClient = preRegisteredClient;
+    }
+
+    /** The client the operator registered with the authorization server, which the gateway then does not register itself. */
+    public Optional<TokenMcpConfig.OAuthClient> preRegisteredClient() {
+        return preRegisteredClient;
+    }
+
+    /** The variable holding that client's secret, which authenticates every code exchange and renewal. */
+    public Optional<String> clientSecretEnv() {
+        return preRegisteredClient.map(TokenMcpConfig.OAuthClient::secretEnv);
     }
 
     /** The address of the MCP server's endpoint, which tokens are issued for and sent to, and nowhere else. */
@@ -85,18 +101,32 @@ public class McpOAuthFlow {
         return mcpEndpointUrl;
     }
 
-    /** Finds the server's sign-in and registers the gateway as a client of it. */
+    /** Finds the server's sign-in and registers the gateway as a public client of it. */
     public OAuthClientRegistration register(String redirectUri, String clientName) throws FlowException {
+        var found = discover();
+        var registrationEndpoint = allowed(found.serverMetadata().path("registration_endpoint").asText(""));
+        var clientId = registerClient(registrationEndpoint, redirectUri, clientName, found.scope());
+        return new OAuthClientRegistration(clientId, found.authorizationEndpoint(), found.tokenEndpoint(), found.scope(), redirectUri,
+                mcpEndpointUrl, Instant.now());
+    }
+
+    /** Finds the server's sign-in for the client the operator registered; nothing is registered. */
+    public OAuthClientRegistration forPreRegisteredClient(String redirectUri) throws FlowException {
+        var client = preRegisteredClient.orElseThrow(() -> new IllegalStateException("No client is registered for this connector"));
+        var found = discover();
+        return new OAuthClientRegistration(client.clientId(), found.authorizationEndpoint(), found.tokenEndpoint(), found.scope(), redirectUri,
+                mcpEndpointUrl, Instant.now());
+    }
+
+    private Discovered discover() throws FlowException {
         var resourceMetadata = firstAnswer(resourceMetadataUrls(), this::describesThisServer);
         var authServer = authorizationServerOf(resourceMetadata);
         var serverMetadata = firstAnswer(authServerMetadataUrls(authServer), metadata -> hasIssuer(metadata, authServer));
         requireS256(serverMetadata);
         var authorizationEndpoint = allowed(serverMetadata.path("authorization_endpoint").asText(""));
         var tokenEndpoint = allowed(serverMetadata.path("token_endpoint").asText(""));
-        var registrationEndpoint = allowed(serverMetadata.path("registration_endpoint").asText(""));
         var scope = scopeOf(resourceMetadata.path("scopes_supported"), serverMetadata.path("scopes_supported"));
-        var clientId = registerClient(registrationEndpoint, redirectUri, clientName, scope);
-        return new OAuthClientRegistration(clientId, authorizationEndpoint, tokenEndpoint, scope, redirectUri, mcpEndpointUrl, Instant.now());
+        return new Discovered(authorizationEndpoint, tokenEndpoint, scope, serverMetadata);
     }
 
     public String authorizeUrl(OAuthClientRegistration registration, String state, String codeVerifier) {
@@ -120,12 +150,13 @@ public class McpOAuthFlow {
 
     public OAuthGrant.Issued exchangeCode(String tokenEndpoint, String clientId, String redirectUri, String code, String codeVerifier)
             throws FlowException {
-        var answer = post(allowed(tokenEndpoint), FORM, "grant_type=authorization_code"
+        var signed = ClientCredentials.sign(clientSecretEnv(), clientId, "grant_type=authorization_code"
                 + "&code=" + OAuthGrant.encode(code)
-                + "&client_id=" + OAuthGrant.encode(clientId)
                 + "&redirect_uri=" + OAuthGrant.encode(redirectUri)
                 + "&code_verifier=" + OAuthGrant.encode(codeVerifier)
-                + "&resource=" + OAuthGrant.encode(mcpEndpointUrl));
+                + "&resource=" + OAuthGrant.encode(mcpEndpointUrl))
+                .orElseThrow(() -> new FlowException("The client secret variable holds no value"));
+        var answer = post(allowed(tokenEndpoint), FORM, signed.form(), signed.authorization());
         if (answer.status() != 200) {
             throw new FlowException("The token request was refused with HTTP " + answer.status(), clientIsUnknown(answer));
         }
@@ -240,7 +271,14 @@ public class McpOAuthFlow {
     }
 
     private Answer post(String url, ContentType contentType, String body) throws FlowException {
-        return send(url, client -> client.POST(pathOf(url)).withRequestBody(contentType, body.getBytes(StandardCharsets.UTF_8)));
+        return post(url, contentType, body, Optional.empty());
+    }
+
+    private Answer post(String url, ContentType contentType, String body, Optional<String> authorization) throws FlowException {
+        return send(url, client -> {
+            var request = client.POST(pathOf(url)).withRequestBody(contentType, body.getBytes(StandardCharsets.UTF_8));
+            return authorization.map(value -> request.addHeader("Authorization", value)).orElse(request);
+        });
     }
 
     /** One request with a timeout. Redirects are not followed, so a credential is never sent anywhere else. */

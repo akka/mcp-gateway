@@ -37,7 +37,8 @@ public class OAuthTokenSource implements BearerSource {
 
     @Override
     public Optional<String> bearerFor(String userId) {
-        var bearer = entity(userId).method(OAuthTokenConnectionEntity::getAccessToken).invoke(flow.resource());
+        var request = new OAuthTokenConnectionEntity.AccessRequest(flow.resource(), flow.clientSecretEnv());
+        var bearer = entity(userId).method(OAuthTokenConnectionEntity::getAccessToken).invoke(request);
         return switch (bearer.outcome()) {
             case CURRENT -> bearer.accessToken();
             case NOT_CONNECTED -> Optional.empty();

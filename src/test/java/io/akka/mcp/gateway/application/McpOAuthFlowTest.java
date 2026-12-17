@@ -4,6 +4,7 @@ import io.akka.mcp.gateway.domain.OAuthClientRegistration;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -45,7 +46,7 @@ public class McpOAuthFlowTest {
 
     @Test
     public void theAuthorizeUrl_joinsAQueryAlreadyOnTheEndpoint_andNamesTheResourceAndScope() {
-        var flow = new McpOAuthFlow(null, "https://mcp.example.com/mcp", false);
+        var flow = new McpOAuthFlow(null, "https://mcp.example.com/mcp", false, Optional.empty());
         var registration = new OAuthClientRegistration("client-1", "https://auth.example.com/authorize?tenant=x", "https://auth.example.com/token", "mcp:read",
                 "https://gateway.example.com/callback", "https://mcp.example.com/mcp", Instant.now());
 
